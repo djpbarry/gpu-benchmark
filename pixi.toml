@@ -1,0 +1,22 @@
+[workspace]
+authors = ["Dave Barry <david.barry@crick.ac.uk>"]
+channels = ['conda-forge']
+name = "GPU_Benchmark"
+platforms = ["linux-64", "win-64"]
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+python = "<3.13"
+pixi-pycharm = ">=0.0.13,<0.0.14"
+
+[pypi-dependencies]
+bioio = ">=3.7.1, <4"
+bioio-ome-tiff = ">=2.0.0, <3"
+cellpose = ">=4.2.1.1, <5"
+numpy = "<2.0"
+instanseg = ">=0.0.2, <0.0.3"
+
+[environments]
+gpu-benchmark = ["default"]
