@@ -13,10 +13,20 @@ pixi-pycharm = ">=0.0.13,<0.0.14"
 
 [pypi-dependencies]
 bioio = ">=3.7.1, <4"
-bioio-ome-tiff = ">=2.0.0, <3"
 cellpose = ">=4.2.1.1, <5"
-numpy = "<2.0"
-instanseg = ">=0.0.2, <0.0.3"
+instanseg-torch = ">=0.1.2, <0.2"
+bioio-tifffile = ">=2.0.0, <3"
+
+# Linux: default PyPI torch wheels already bundle CUDA, so no pin is needed.
+[target.linux-64.pypi-dependencies]
+torch = "*"
+torchvision = "*"
+
+# Windows: PyPI torch is CPU-only, so take it from the PyTorch index. cu126 is the
+# newest CUDA build that still ships Pascal (sm_61) kernels, e.g. GTX 1050 Ti.
+[target.win-64.pypi-dependencies]
+torch = { version = "==2.14.1", index = "https://download.pytorch.org/whl/cu126" }
+torchvision = { version = "*", index = "https://download.pytorch.org/whl/cu126" }
 
 [environments]
 gpu-benchmark = ["default"]
