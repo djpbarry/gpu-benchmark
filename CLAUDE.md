@@ -17,7 +17,7 @@ GPU benchmark of deep-learning nuclear segmentation (**Cellpose** v4 / cpsam and
 ## benchmark.py design
 
 - Each model function (`cellpose_cases` / `instanseg_cases`) loads its model once and returns a dict mapping each mode to `(input_shape, zero-arg callable returning labels)`. `run_case` does the untimed warm-up runs, then the timed repeats with `torch.cuda.synchronize`, records peak `torch.cuda.max_memory_allocated`, and catches exceptions (e.g. OOM) so that one failing case doesn't stop the rest.
-- Modes: `2d` (middle Z slice), `3d` (Cellpose native `do_3D=True`), `3d-stitch` (segment each slice in 2D, then link labels across Z by IoU). **InstanSeg has no native 3D model**, so it only supports `2d` and `3d-stitch`. Its slices are batched through `eval_small_image` (`(B,1,Y,X)` input) and stitched with `cellpose.utils.stitch3D`.
+- Modes: `2d` (middle Z slice), `3d` (Cellpose native `do_3D=True`), `3d-stitch` (segment each slice in 2D, then link labels across Z by IoU). **InstanSeg has no native 3D model**, so it only supports `2d` and `3d-stitch`. Its slices go through `eval_small_image` (`(B,1,Y,X)` input) and are stitched with `cellpose.utils.stitch3D`. `--instanseg-batch` defaults to 1 because B>1 raised a TorchScript RuntimeError on the A100. The cause hasn't been diagnosed yet.
 - Cellpose bfloat16 is turned on automatically only for compute capability ≥ 8 (Ampere or newer). On older GPUs bfloat16 is emulated and very slow.
 - Model loading is timed separately and is not included in the inference times.
 

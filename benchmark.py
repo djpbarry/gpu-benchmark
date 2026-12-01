@@ -19,6 +19,7 @@ import csv
 import platform
 import statistics
 import time
+import traceback
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -130,6 +131,7 @@ def run_case(
     except Exception as e:  # keep going so one OOM doesn't kill the whole run
         result.error = f"{type(e).__name__}: {e}".splitlines()[0][:300]
         print(f"    FAILED: {result.error}")
+        traceback.print_exc()
         if device.type == "cuda":
             torch.cuda.empty_cache()
     return labels
@@ -221,7 +223,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--cellpose-batch", type=int, default=8)
     p.add_argument("--cellpose-bf16", choices=["auto", "on", "off"], default="auto")
     p.add_argument("--instanseg-model", default="single_channel_nuclei")
-    p.add_argument("--instanseg-batch", type=int, default=4, help="Z slices per InstanSeg forward pass")
+    p.add_argument(
+        "--instanseg-batch", type=int, default=1,
+        help="Z slices per InstanSeg forward pass (>1 failed inside the TorchScript model on the HPC)",
+    )
     p.add_argument("--outdir", type=Path, default=Path("results"))
     p.add_argument("--save-masks", action="store_true", help="write label images for each case")
     return p.parse_args()
