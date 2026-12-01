@@ -360,3 +360,16 @@ Check licence, file format and bit depth for each before writing loaders. Items 
 11. **Stage 1 finding: native Cellpose 3D is network-bound, not CPU-bound** (§1.3's
     hypothesis): the network is 98% of the time and the GPU is busy 86%. Details are in
     `CLAUDE.md`, "Where the time goes".
+12. **Stage 2 design (2026-12-01).**
+    - Channels are given as `--channels <membrane> <nuclear>`. A single channel is nuclear and
+      allows only `--task nuclei`. `cells` and `both` need exactly two channels.
+    - `--task nuclei` uses the **nuclear channel only, for both models**, even when two
+      channels are given. This keeps the nuclei numbers comparable with the baseline, and it
+      is the same input as Cellpose's nuclei pass in `both`.
+    - The InstanSeg model is chosen automatically: `single_channel_nuclei` for `nuclei`,
+      `fluorescence_nuclei_and_cells` (all channels) for `cells` and `both`. An explicit
+      `--instanseg-model` overrides this; an impossible combination is recorded as a failed
+      row. The model used is recorded per row.
+    - The Cellpose cells-pass input is set by `--cellpose-cells-input
+      membrane|membrane+nuclear`, defaulting to `membrane+nuclear` until the cells-input test
+      (decision 3) decides.

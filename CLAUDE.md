@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Purpose
 
-GPU benchmark of deep-learning nuclear segmentation (**Cellpose** v4 / cpsam and **InstanSeg**) on 3D fluorescence microscopy, in 2D and 3D. It feeds an estimate of GPU demand, measured in GPU-hours per TB of raw data. The main target is a **Linux HPC**. The Windows machine (GTX 1050 Ti, 4 GB) is only used for development, so don't spend effort on problems that only happen locally (e.g. model downloads failing on the VPN). How we work together is set out in `WORKING_AGREEMENT.md`. The plan for upcoming changes, and the decisions taken on it, are in `gpu_benchmark_change_brief.md` (§7 has the decisions, §7.9 the stages).
+GPU benchmark of deep-learning nucleus and cell segmentation (**Cellpose** v4 / cpsam and **InstanSeg**) on 3D fluorescence microscopy, in 2D and 3D. It feeds an estimate of GPU demand, measured in GPU-hours per TB of raw data. The main target is a **Linux HPC**. The Windows machine (GTX 1050 Ti, 4 GB) is only used for development, so don't spend effort on problems that only happen locally (e.g. model downloads failing on the VPN). How we work together is set out in `WORKING_AGREEMENT.md`. The plan for upcoming changes, and the decisions taken on it, are in `gpu_benchmark_change_brief.md` (§7 has the decisions, §7.9 the stages).
 
 ## Running
 
@@ -13,6 +13,9 @@ GPU benchmark of deep-learning nuclear segmentation (**Cellpose** v4 / cpsam and
 - **Baseline command**, which reproduces the A100 table below: `pixi run python benchmark.py --z-step 1 --warmup 2 --repeats 5 --cellpose-batch 64`. The defaults are different (batch 8, 1 warm-up run, 3 repeats). Object counts don't depend on batch size.
 - Flags:
   - `--models cellpose instanseg`, `--modes 2d 3d 3d-stitch`
+  - `--channels C [C]`: one nuclear channel (default `0`), or `<membrane> <nuclear>`, e.g. `--channels 2 0` for the test file.
+  - `--task nuclei|cells|both` (default `nuclei`). `cells` and `both` need two channels. See "Tasks and channels" below.
+  - `--cellpose-cells-input membrane+nuclear|membrane` (default `membrane+nuclear`): the input for Cellpose's cells pass.
   - `--z-step <um>`: the physical Z step, **not** a ratio; anisotropy = z_step / xy_um. Needed for correct Cellpose 3D.
   - `--xy-size <um>`: overrides the size read from the TIFF tags.
   - `--warmup N`, `--warmup-z N`: warm 3D modes up on the N central Z slices at full XY, to save time on big volumes; `2d` always warms up on the full plane. Only Z is cropped so the warm-up uses the same per-slice input shape as the timed runs.
@@ -20,13 +23,13 @@ GPU benchmark of deep-learning nuclear segmentation (**Cellpose** v4 / cpsam and
   - Occasional single slow repeats still happen (e.g. one InstanSeg 3d-stitch repeat at 1.61 s against about 1.20 s for the rest, with higher CPU time). They aren't warm-up effects, so use the median.
   - `--repeats N`
   - `--cellpose-batch N`, `--cellpose-bf16 auto|on|off`
-  - `--instanseg-model`, `--instanseg-batch`
+  - `--instanseg-model` (default: chosen from `--task`), `--instanseg-batch`
   - `--log-gpu`: NVML sampling at 4 Hz during the timed repeats.
   - `--save-masks`: uint32 label TIFFs.
   - `--outdir`, `--device`.
 - Outputs go to `--outdir` (default `results/`):
   - `benchmark_<stamp>.csv`, one row per case;
-  - `<stamp>_<model>_<mode>_labels.tif` with `--save-masks`;
+  - `<stamp>_<model>_<mode>_<nuclei|cells>_labels.tif` with `--save-masks`, one file per output;
   - `<stamp>_<model>_<mode>_gpu.csv` (raw samples) with `--log-gpu`.
 - There are no tests or lint configuration. For local checks: `pixi run --no-install python -m py_compile benchmark.py`.
 
@@ -42,9 +45,25 @@ GPU benchmark of deep-learning nuclear segmentation (**Cellpose** v4 / cpsam and
 
 With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object counts are well above the ~20–25 nuclei visible, so the masks need checking before accuracy is compared.
 
+## Tasks and channels (stage 2; decisions 3 and 12 in the brief)
+
+- **Channel roles:** two channels are always `<membrane> <nuclear>`. A single channel is nuclear. The input array is `(Z, Y, X)` for one channel, exactly as before stage 2, or `(Z, C, Y, X)` for two. The 2D plane is `(Y, X)` or `(C, Y, X)`. `Channels` picks the nuclear or membrane channel out of either layout.
+- **`--task nuclei`:** both models get the **nuclear channel only**, even when two channels are given (InstanSeg uses `single_channel_nuclei`). With default arguments, results are identical to the stage 1 baseline.
+- **`--task cells` / `both`, Cellpose:** cpsam returns one set of masks per call, so `both` makes **two calls**:
+  - nuclei pass: the nuclear channel alone;
+  - cells pass: `--cellpose-cells-input`, which is either both channels (`channel_axis` 0 for 2D, 1 for ZCYX) or the membrane channel alone.
+
+  `median_s` is the total of both. `nuclei_pass_s` and `cells_pass_s` are the median time of each pass (filled only for Cellpose `both`).
+- **`--task cells` / `both`, InstanSeg:** `fluorescence_nuclei_and_cells` gets all channels in one call (`target` = `cells` or `all_outputs`). With two outputs, channel 0 is nuclei and channel 1 is cells. In `3d-stitch`, each output is stitched separately; `stitch_s` is the total. An explicit `--instanseg-model single_channel_nuclei` with `cells`/`both` gives a "setup failed" row.
+- **Cells-input and channel-order tests** (local, 2D middle slice, cpsam, 2026-12-01):
+  - With either input, the cells pass segments **whole cells, not nuclei**: median area 8,405 px against 2,790 px for nuclei.
+  - Membrane alone vs membrane + nuclear: all 14 cells match at IoU ≥ 0.9; membrane alone found one extra cell.
+  - Channel order (`2 0` vs `0 2`): 13 of 14 cells match at IoU ≥ 0.9, so cpsam is close to order-invariant here.
+  - The default stays `membrane+nuclear`; it needs confirming in 3D on the HPC.
+
 ## benchmark.py design
 
-- **Cases.** `cellpose_cases` and `instanseg_cases` load the model once and return `{mode: Case}`. A `Case` holds an input array and `fn(input) -> labels`. `run_case`:
+- **Cases.** `cellpose_cases` and `instanseg_cases` load the model once and return `{mode: Case}`. A `Case` holds an input array, `fn(input) -> {"nuclei": labels, "cells": labels}` (only the outputs the task needs), `is_3d`, and `row_extra` (per-case CSV values such as `instanseg_model` and `channels_segmented`). `run_case`:
   - warms up on the input, or on its central Z slices with `--warmup-z`;
   - runs the timed repeats with `torch.cuda.synchronize`;
   - records peak allocated/reserved GPU memory;
@@ -67,7 +86,7 @@ With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object c
   - host RSS (psutil) → `peak_host_mem_mb`, always on;
   - with `--log-gpu`, NVML utilisation and memory. The GPU is found **by UUID** from `torch.cuda.get_device_properties(dev).uuid`, because indices differ under `CUDA_VISIBLE_DEVICES`. If NVML is unavailable (e.g. on a MIG instance), it warns and GPU sampling is disabled.
 - Cellpose bfloat16 is turned on automatically only for compute capability ≥ 8 (Ampere or newer). On older GPUs bfloat16 is emulated and very slow.
-- **Cellpose stage wrappers are installed on the class, never on the instance.** A wrapper stored on the instance holds a bound method, so the model refers to itself and isn't freed when its cases are dropped. Its weights (about 600 MB in bf16) then inflate the next model's peak memory: InstanSeg read 624 MB instead of about 40 MB, and even `gc.collect()` didn't help, because the loop variable `case` still held the model. Class-level wrapping avoids the problem; `main()` also deletes `cases` and `case` and calls `gc.collect()` before the next model.
+- **Cellpose stage wrappers are installed on the class, never on the instance.** A wrapper stored on the instance holds a bound method, so the model refers to itself and isn't freed when its cases are dropped. Its weights (about 600 MB in bf16) then inflate the next model's peak memory: InstanSeg read 624 MB instead of about 40 MB, and even `gc.collect()` didn't help, because the loop variable `case` still held the model. Class-level wrapping avoids the problem; `main()` also deletes `cases` and `case` and calls `gc.collect()` before the next model. Because the wrappers live on the class or module, every set-up call re-wraps from the original function (`unwrap`). Otherwise a second `StageTimer` in the same process would get blank stage columns.
 
 ## Where the time goes (A100, baseline command, stage 1 run 2026-12-01)
 
@@ -87,7 +106,10 @@ With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object c
 ## Results CSV columns (non-obvious ones)
 
 - **Times are medians over the repeats.** `median_s` is wall-clock time, and **a GPU-hour means wall-clock time with the GPU allocated**. Excluded: model loading (`model_load_s`) and file reading (`read_s`, measured once per run). Per-job fixed cost = `model_load_s + read_s` + the fit's intercept.
-- `shape_zyx`: the acquired region processed (`1×Y×X` for `2d`). `voxels_acquired_per_channel` is its product. `bytes_acquired_all_channels` = voxels × `channels_acquired` × `bytes_per_voxel`, uncompressed. `file_bytes_on_disk` is for reference only.
+- `task`. `n_nuclei` and `n_cells` count objects per output; blank when the output isn't produced. `n_objects` is the count for a single-output task (`nuclei` or `cells`) and blank for `both`.
+- `channel_indices`: the `--channels` given, `;`-separated (e.g. `2;0`). `channels_segmented`: how many channels the model actually received for this task, set per case. For example, Cellpose `nuclei` = 1, Cellpose `cells` with `membrane` = 1, `both` = 2, InstanSeg `single_channel_nuclei` = 1.
+- `instanseg_model` and `cellpose_cells_input`: set per row for the model they apply to.
+- `shape_zyx`: the acquired region processed, without the channel axis (`1×Y×X` for `2d`). `voxels_acquired_per_channel` is its product. `bytes_acquired_all_channels` = voxels × `channels_acquired` × `bytes_per_voxel`, uncompressed. `file_bytes_on_disk` is for reference only.
 - `s_per_megavoxel`, `gpuh_per_teravoxel` and `gpuh_per_TB_raw` are derived from `median_s` and the columns above.
 - `resampled_shape_zyx` applies to Cellpose `3d` only: `(int(Z × anisotropy), Y, X)`, Cellpose's own formula.
 - `gpu_busy_s` = median wall time × mean NVML utilisation. It is informational and never used for the headline figure. **NVML utilisation is the fraction of time any kernel was running**, not how busy the GPU's cores were, so it overstates how fully the GPU is used.
