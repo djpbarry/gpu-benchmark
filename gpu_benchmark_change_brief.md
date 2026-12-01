@@ -353,8 +353,10 @@ Check licence, file format and bit depth for each before writing loaders. Items 
     `--warmup-z`. (2026-12-01)
     The first reason given for this, that XY cropping caused InstanSeg's slow first repeats,
     was **wrong**: they were just as slow with a full-XY warm-up. InstanSeg's TorchScript
-    model needs more calls to settle than the warm-up gives it. This is an open issue,
-    measured by `diagnose_instanseg_warmup.py`.
+    model needs more calls to settle than the warm-up gives it. `diagnose_instanseg_warmup.py`
+    showed steady times from about call 20, so `run_case` now gives InstanSeg at least 20
+    warm-up model calls (`--warmup` is a minimum). The `warmup` column records the warm-up
+    runs actually done.
 11. **Stage 1 finding: native Cellpose 3D is network-bound, not CPU-bound** (§1.3's
     hypothesis): the network is 98% of the time and the GPU is busy 86%. Details are in
     `CLAUDE.md`, "Where the time goes".

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import csv
 import gc
+import math
 import os
 import platform
 import statistics
@@ -42,6 +43,9 @@ from bioio import BioImage
 
 DEFAULT_IMAGE = Path("test_data/18.06.10_Experiment.lif_7.ome.tiff")
 SAMPLE_INTERVAL_S = 0.25  # 4 Hz
+# InstanSeg's TorchScript model re-optimises over its first calls. On the A100, the time per
+# call only became steady after about 20 calls (diagnose_instanseg_warmup.py, 2026-12-01).
+INSTANSEG_MIN_WARMUP_CALLS = 20
 
 # Column order of the results CSV. Stage 1 of the change brief; see CLAUDE.md for meanings.
 FIELDS = [
@@ -225,6 +229,9 @@ class Case:
     fn: Callable[[np.ndarray], np.ndarray]  # input -> labels
     resampled_shape: tuple | None = None
     bf16: bool | None = None
+    # Warm-up: run at least this many model calls; calls_per_run(input) gives calls per fn run.
+    min_warmup_calls: int = 0
+    calls_per_run: Callable[[np.ndarray], int] | None = None
 
 
 @dataclass
@@ -239,6 +246,7 @@ class Result:
     peak_reserved_mb: float | None = None
     samples: list[dict] = field(default_factory=list)
     n_objects: int | None = None
+    warmup_runs: int | None = None
     error: str = ""
 
 
@@ -260,7 +268,14 @@ def run_case(
     labels = None
     try:
         warm_input = central_slices(case.input, warmup_z)
-        for _ in range(warmup):
+        runs = warmup
+        if case.min_warmup_calls and case.calls_per_run is not None:
+            per_run = max(1, case.calls_per_run(warm_input))
+            runs = max(warmup, math.ceil(case.min_warmup_calls / per_run))
+            if runs > warmup:
+                print(f"    warm-up extended to {runs} runs ({runs * per_run} model calls)")
+        res.warmup_runs = runs
+        for _ in range(runs):
             case.fn(warm_input)
             sync(device)
         if device.type == "cuda":
@@ -379,10 +394,14 @@ def instanseg_cases(args, stack, plane, device, xy_um, timer):
     # net_s for InstanSeg covers the whole model call, including its internal post-processing.
     segment = timer.wrap("net_s", segment)
 
+    warm = dict(min_warmup_calls=INSTANSEG_MIN_WARMUP_CALLS)
     cases = {
-        "2d": Case(plane, lambda a: segment(a[None])[0]),
+        "2d": Case(plane, lambda a: segment(a[None])[0], calls_per_run=lambda a: 1, **warm),
         "3d-stitch": Case(
-            stack, lambda a: utils.stitch3D(segment(a), stitch_threshold=args.stitch_threshold)
+            stack,
+            lambda a: utils.stitch3D(segment(a), stitch_threshold=args.stitch_threshold),
+            calls_per_run=lambda a: math.ceil(a.shape[0] / args.instanseg_batch),
+            **warm,
         ),
     }
     return load_s, cases
@@ -426,7 +445,7 @@ def build_row(res: Result, case: Case | None, ctx: dict, load_s: float) -> dict:
         "error": res.error,
         "model_load_s": round(load_s, 3),
         "read_s": round(ctx["read_s"], 3),
-        "warmup": ctx["warmup"],
+        "warmup": res.warmup_runs if res.warmup_runs is not None else ctx["warmup"],
         "warmup_z": ctx["warmup_z"],
         "repeats": len(t),
         "mean_s": round(statistics.mean(t), 4) if t else "",
