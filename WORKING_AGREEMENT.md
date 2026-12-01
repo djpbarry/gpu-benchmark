@@ -13,7 +13,7 @@ Sections 1–4 are generic and meant to be copied to other repos (or to `~/.clau
 - **After an interruption or a rejected tool call, stop.** Don't retry or carry on with the next step; say where things stand and wait. A rejection may be deliberate even if the terminal looked frozen.
 - **Report results faithfully.** Say what was actually run and what wasn't (e.g. "compiles, but not run end to end"). Don't call something tested unless it was run.
 - **Decisions that change results** (defaults, units, which features clustering uses) are Dave's: lay out the options with a recommendation and ask.
-- **Keep the docs in step.** When behaviour, flags or plans change, update `AGENTS.md` (and `docs/` / `README.md` if users see it) in the same change.
+- **Keep the docs in step.** When behaviour, flags or plans change, update `CLAUDE.md` (and `docs/` / `README.md` if users see it) in the same change.
 
 ## 2. OK without asking
 
@@ -47,6 +47,6 @@ Sections 1–4 are generic and meant to be copied to other repos (or to `~/.clau
 
 ## 5. This project
 
-- **Local machine**: Windows, CPU only. The `default` pixi env currently has a broken shapely build; use the `instanseg` env for local checks (`pixi run --no-install -e instanseg …`). pixi isn't on PATH in Claude's shell (`~\.pixi\bin`). pixi can't reach conda-forge from Claude's shell (certificate error), so Dave runs installs.
-- **HPC** (linux-64, GPU): all real runs happen there, run by Dave. Claude writes the commands and the expected results, then records Dave's results in `AGENTS.md`.
-- **Output locations**: test outputs on the HPC go under `out/`; temporary files on the local machine go in the scratchpad.
+- **Local machine**: Windows with a GTX 1050 Ti (4 GB), for development checks only (e.g. `pixi run --no-install python -m py_compile benchmark.py`, small API probes). pixi environments: `default` and `gpu-benchmark`. Model downloads and conda-forge access can fail from this machine (certificate errors on the VPN); don't work around them, as the HPC is the target. Dave runs installs.
+- **HPC** (linux-64, A100): all real runs happen there, run by Dave. Claude writes the commands and the expected results, then records Dave's results in `CLAUDE.md`.
+- **Output locations**: benchmark outputs go under `results/` (or a path given on the command line); temporary files on the local machine go in the scratchpad.
