@@ -4,29 +4,100 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Purpose
 
-GPU benchmark of deep-learning nuclear segmentation (**Cellpose** v4 / cpsam and **InstanSeg**) on 3D fluorescence microscopy, in 2D and 3D. The main target is a **Linux HPC**. The Windows machine (GTX 1050 Ti, 4 GB) is only used for development, so don't spend effort on problems that only happen locally (e.g. model downloads failing on the VPN).
+GPU benchmark of deep-learning nuclear segmentation (**Cellpose** v4 / cpsam and **InstanSeg**) on 3D fluorescence microscopy, in 2D and 3D. It feeds an estimate of GPU demand, measured in GPU-hours per TB of raw data. The main target is a **Linux HPC**. The Windows machine (GTX 1050 Ti, 4 GB) is only used for development, so don't spend effort on problems that only happen locally (e.g. model downloads failing on the VPN). How we work together is set out in `WORKING_AGREEMENT.md`. The plan for upcoming changes, and the decisions taken on it, are in `gpu_benchmark_change_brief.md` (§7 has the decisions, §7.9 the stages).
 
 ## Running
 
 - `pixi install` installs the environment. `pixi run python benchmark.py [options]` runs the benchmark.
 - Quick smoke test: `pixi run python benchmark.py --modes 2d --warmup 0 --repeats 1`
-- Useful flags: `--models cellpose instanseg`, `--modes 2d 3d 3d-stitch`, `--z-step <um>` (needed for correct Cellpose 3D anisotropy), `--device cpu`, `--save-masks`.
-- Outputs go to `results/`: `benchmark_<timestamp>.csv`, plus label TIFFs if `--save-masks` is set.
-- There are no tests or lint configuration.
+- **Baseline command**, which reproduces the A100 table below: `pixi run python benchmark.py --z-step 1 --warmup 2 --repeats 5 --cellpose-batch 64`. The defaults are different (batch 8, 1 warm-up run, 3 repeats). Object counts don't depend on batch size.
+- Flags:
+  - `--models cellpose instanseg`, `--modes 2d 3d 3d-stitch`
+  - `--z-step <um>`: the physical Z step, **not** a ratio; anisotropy = z_step / xy_um. Needed for correct Cellpose 3D.
+  - `--xy-size <um>`: overrides the size read from the TIFF tags.
+  - `--warmup N`, `--warmup-crop Z,Y,X`: warm up on a centre crop, to save time on big volumes; `2d` uses Y,X.
+  - `--repeats N`
+  - `--cellpose-batch N`, `--cellpose-bf16 auto|on|off`
+  - `--instanseg-model`, `--instanseg-batch`
+  - `--log-gpu`: NVML sampling at 4 Hz during the timed repeats.
+  - `--save-masks`: uint32 label TIFFs.
+  - `--outdir`, `--device`.
+- Outputs go to `--outdir` (default `results/`):
+  - `benchmark_<stamp>.csv`, one row per case;
+  - `<stamp>_<model>_<mode>_labels.tif` with `--save-masks`;
+  - `<stamp>_<model>_<mode>_gpu.csv` (raw samples) with `--log-gpu`.
+- There are no tests or lint configuration. For local checks: `pixi run --no-install python -m py_compile benchmark.py`.
+
+## Baseline results (A100-SXM4-80GB, baseline command)
+
+| model | mode | median s | peak GPU MB | objects |
+|---|---|---|---|---|
+| cellpose | 2d | 0.19 | 1610 | 7 |
+| instanseg | 2d | 0.016 | 40 | 9 |
+| cellpose | 3d | 111.8 | 7773 | 53 |
+| cellpose | 3d-stitch | 10.9 | 7773 | 38 |
+| instanseg | 3d-stitch | 1.14 | 41 | 57 |
+
+With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object counts are well above the ~20–25 nuclei visible, so the masks need checking before accuracy is compared.
 
 ## benchmark.py design
 
-- Each model function (`cellpose_cases` / `instanseg_cases`) loads its model once and returns a dict mapping each mode to `(input_shape, zero-arg callable returning labels)`. `run_case` does the untimed warm-up runs, then the timed repeats with `torch.cuda.synchronize`, records peak `torch.cuda.max_memory_allocated`, and catches exceptions (e.g. OOM) so that one failing case doesn't stop the rest.
-- Modes: `2d` (middle Z slice), `3d` (Cellpose native `do_3D=True`), `3d-stitch` (segment each slice in 2D, then link labels across Z by IoU). **InstanSeg has no native 3D model**, so it only supports `2d` and `3d-stitch`. Its slices go through `eval_small_image` (`(B,1,Y,X)` input) and are stitched with `cellpose.utils.stitch3D`. `--instanseg-batch` defaults to 1 because B>1 raised a TorchScript RuntimeError on the A100. The cause hasn't been diagnosed yet.
+- **Cases.** `cellpose_cases` and `instanseg_cases` load the model once and return `{mode: Case}`. A `Case` holds an input array and `fn(input) -> labels`. `run_case`:
+  - warms up on the input, or on its centre crop with `--warmup-crop`;
+  - runs the timed repeats with `torch.cuda.synchronize`;
+  - records peak allocated/reserved GPU memory;
+  - catches exceptions (e.g. CUDA OOM), so one failing case doesn't stop the rest.
+
+  Model-load failures are caught too, and recorded as failed rows.
+- **Rows are written as each case finishes** (`CsvWriter`, flush and fsync), so a process killed for exceeding its host memory limit loses only the case that was running. Such a SIGKILL can't be caught in-process; the ladder runner (stage 3) is meant to run each case in its own process and record the exit code.
+- **Modes:**
+  - `2d`: middle Z slice.
+  - `3d`: Cellpose native `do_3D=True`.
+  - `3d-stitch`: segment each slice in 2D, then link labels across Z by IoU with `cellpose.utils.stitch3D`.
+
+  **InstanSeg has no native 3D model**, so it only supports `2d` and `3d-stitch`. Its slices go through `eval_small_image` with `(B,1,Y,X)` input. `--instanseg-batch` defaults to 1 because B>1 raised a TorchScript RuntimeError on the A100; the cause hasn't been diagnosed.
+- **Stage timing (`StageTimer`).** Wrappers record time only during timed repeats, with CUDA synchronize before and after:
+  - Cellpose: the instance methods `_run_net` (→ `net_s`) and `_compute_masks` (→ `masks_s`). These are private v4 methods; if they're missing, the columns stay blank and a warning is printed.
+  - `cellpose.utils.stitch3D` (→ `stitch_s`) is patched at module level, so it times stitching for both models. For Cellpose, stitching happens *inside* `_compute_masks`, so `stitch_s` is nested in `masks_s`.
+  - InstanSeg: `net_s` is the whole model call, including its internal post-processing. `masks_s` is blank.
+  - `other_s` = total − wrapped stages: normalisation and format conversion.
+- **Sampling (`Sampler`).** A background thread runs during the timed repeats only:
+  - host RSS (psutil) → `peak_host_mem_mb`, always on;
+  - with `--log-gpu`, NVML utilisation and memory. The GPU is found **by UUID** from `torch.cuda.get_device_properties(dev).uuid`, because indices differ under `CUDA_VISIBLE_DEVICES`. If NVML is unavailable (e.g. on a MIG instance), it warns and GPU sampling is disabled.
 - Cellpose bfloat16 is turned on automatically only for compute capability ≥ 8 (Ampere or newer). On older GPUs bfloat16 is emulated and very slow.
-- Model loading is timed separately and is not included in the inference times.
+
+## Results CSV columns (non-obvious ones)
+
+- **Times are medians over the repeats.** `median_s` is wall-clock time, and **a GPU-hour means wall-clock time with the GPU allocated**. Excluded: model loading (`model_load_s`) and file reading (`read_s`, measured once per run). Per-job fixed cost = `model_load_s + read_s` + the fit's intercept.
+- `shape_zyx`: the acquired region processed (`1×Y×X` for `2d`). `voxels_acquired_per_channel` is its product. `bytes_acquired_all_channels` = voxels × `channels_acquired` × `bytes_per_voxel`, uncompressed. `file_bytes_on_disk` is for reference only.
+- `s_per_megavoxel`, `gpuh_per_teravoxel` and `gpuh_per_TB_raw` are derived from `median_s` and the columns above.
+- `resampled_shape_zyx` applies to Cellpose `3d` only: `(int(Z × anisotropy), Y, X)`, Cellpose's own formula.
+- `gpu_busy_s` = median wall time × mean NVML utilisation. It is informational and never used for the headline figure. **NVML utilisation is the fraction of time any kernel was running**, not how busy the GPU's cores were, so it overstates how fully the GPU is used.
+- `cpu_s_median` (`time.process_time`, all threads) is secondary and **can't show whether a case is CPU-bound**. Threads add up, and `torch.cuda.synchronize` keeps a CPU thread spinning while the GPU works. Locally, a network-bound Cellpose 2D run showed CPU time ≈ wall time. Use the stage columns instead. `cpu_affinity`, `slurm_cpus_per_task` and `torch_threads` are recorded to help interpret it.
+- `peak_host_mem_mb`: sampled RSS during the timed repeats; brief spikes between samples can be missed. `peak_host_mem_mb_process`: `ru_maxrss`, the peak over the whole process (Linux only). It equals the per-case peak only when the process runs one case.
+- `device` duplicates `gpu_name`, and `torch` duplicates `torch_version`. The older names are kept for compatibility.
+
+## Library facts checked in the installed versions
+
+- **Cellpose 4.2.1.1:**
+  - `eval` calls `_run_net` and then `_compute_masks`. Normalisation (`transforms.normalize_img`, per channel) happens before them.
+  - Native 3D resizes the input to `(int(Lz·anisotropy), Ly, Lx)` and runs the network on it. With `resample=True` (the default), the flows are resized back to the acquired shape, so masks are built at the original size.
+  - `_compute_masks` runs on the model's device, so mask building happens **on the GPU**.
+  - cpsam tile size (`bsize`) is 256.
+  - `channel_axis=0` is rejected for 4D input; use 1 for ZCYX.
+  - `metrics.average_precision` works on 3D labels.
+- **instanseg-torch 0.1.2:**
+  - `eval_small_image(image (B,C,Y,X), pixel_size, target=...)`, where `target` is `"all_outputs"`, `"nuclei"` or `"cells"`.
+  - `percentile_normalize` normalises each channel separately.
+  - Its own tiled inference does batch tiles (`batch_size`).
 
 ## Environment (pixi) gotchas
 
 - The PyPI package `instanseg` is an **unrelated** plane-segmentation metrics library. The real package is `instanseg-torch` (imported as `from instanseg import InstanSeg`). Its models are `single_channel_nuclei`, `fluorescence_nuclei_and_cells` and `brightfield_nuclei`. Weights download from GitHub on first use.
 - torch is set per platform. On Linux it comes from default PyPI, whose wheels include CUDA. On Windows it is pinned to the PyTorch `cu126` index (`torch==2.14.1`), the newest build with Pascal sm_61 kernels; plain PyPI torch on Windows is CPU-only.
-- Cellpose's cpsam weights are about 1.15 GB and download on first run.
+- `--log-gpu` needs `nvidia-ml-py` (imported as `pynvml`), and host memory sampling needs `psutil`. Both are declared in `pixi.toml`.
+- Cellpose's cpsam weights are about 1.15 GB and download on first run. HPC compute nodes may have no internet, so run once on a login node first to cache the weights.
 
 ## Test data
 
-`test_data/18.06.10_Experiment.lif_7.ome.tiff` is **not** a real OME-TIFF. It is an ImageJ hyperstack (ZCYX = 60×3×512×512, uint8) that was exported from a Leica `.lif` file. It is read through bioio with the `bioio-tifffile` plugin. bioio can't parse its pixel size, so `read_xy_pixel_size` reads the TIFF resolution tags instead (≈0.1924 µm/px). The Z step is not stored in the file. Channel 0 is the nuclear stain and channel 2 is a membrane marker.
+`test_data/18.06.10_Experiment.lif_7.ome.tiff` is **not** a real OME-TIFF. It is an ImageJ hyperstack (ZCYX = 60×3×512×512, uint8, about 31.3 MiB on disk) that was exported from a Leica `.lif` file. It is read through bioio with the `bioio-tifffile` plugin. bioio can't parse its pixel size, so `read_xy_pixel_size` reads the TIFF resolution tags instead (≈0.1924 µm/px). The Z step is not stored in the file. Channel 0 is the nuclear stain and channel 2 is a membrane marker.
