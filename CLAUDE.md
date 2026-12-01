@@ -61,6 +61,21 @@ With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object c
   - Channel order (`2 0` vs `0 2`): 13 of 14 cells match at IoU ≥ 0.9, so cpsam is close to order-invariant here.
   - The default stays `membrane+nuclear`; it needs confirming in 3D on the HPC.
 
+### Stage 2 results (A100, 2026-12-01; `--task both --channels 2 0 --z-step 1 --warmup 2 --repeats 3 --cellpose-batch 64`)
+
+| model | mode | median s | nuclei-only s | nuclei | cells |
+|---|---|---|---|---|---|
+| cellpose | 2d | 0.445 | 0.194 | 7 | 14 |
+| cellpose | 3d | 229.7 | 114.5 | 53 | **334** |
+| cellpose | 3d-stitch | 25.2 | 11.1 | 38 | 27 |
+| instanseg | 2d | 0.040 | 0.014 | 11 | 13 |
+| instanseg | 3d-stitch | 2.94 | 1.15 | 49 | 83 |
+
+- **Cellpose's nuclei pass gives the same counts as nuclei-only** (7, 53, 38), as it should. `both` costs about 2–2.3× nuclei-only. In `3d-stitch`, the cells pass spends more time building masks than the nuclei pass (`masks_s` 10.1 s in total, against 3.7 s for nuclei alone).
+- **InstanSeg `both` is one call**, about 2.6× the time of `single_channel_nuclei`, and still about 8.6× faster than Cellpose `both` in `3d-stitch`. Its nuclei counts (11, 49) differ from `single_channel_nuclei` (9, 57) because it's a different model fed both channels. `--task cells` alone took 0.031 s in 2D.
+- **Cells input `membrane` vs `membrane+nuclear`** (Cellpose): 15 vs 14 cells in 2D, 28 vs 27 in `3d-stitch`, and about 3% faster. No reason to change the default.
+- **Open: native Cellpose 3D finds 334 cells**, against 27 stitched and 14 in one 2D plane. That's very likely over-segmentation. The Z step of 1 µm is a guess, giving anisotropy 5.2, which stretches the membrane signal 5×. Inspect the mask before using this case. Cells counts in `3d-stitch` also differ a lot between models (27 vs 83); accuracy is for stage 4.
+
 ## benchmark.py design
 
 - **Cases.** `cellpose_cases` and `instanseg_cases` load the model once and return `{mode: Case}`. A `Case` holds an input array, `fn(input) -> {"nuclei": labels, "cells": labels}` (only the outputs the task needs), `is_3d`, and `row_extra` (per-case CSV values such as `instanseg_model` and `channels_segmented`). `run_case`:
