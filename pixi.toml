@@ -16,6 +16,8 @@ bioio = ">=3.7.1, <4"
 cellpose = ">=4.2.1.1, <5"
 instanseg-torch = ">=0.1.2, <0.2"
 bioio-tifffile = ">=2.0.0, <3"
+nvidia-ml-py = ">=13.615.71, <14"
+psutil = ">=7.2.2, <8"
 
 # Linux: default PyPI torch wheels already bundle CUDA, so no pin is needed.
 [target.linux-64.pypi-dependencies]
