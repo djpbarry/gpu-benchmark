@@ -15,7 +15,7 @@ GPU benchmark of deep-learning nuclear segmentation (**Cellpose** v4 / cpsam and
   - `--models cellpose instanseg`, `--modes 2d 3d 3d-stitch`
   - `--z-step <um>`: the physical Z step, **not** a ratio; anisotropy = z_step / xy_um. Needed for correct Cellpose 3D.
   - `--xy-size <um>`: overrides the size read from the TIFF tags.
-  - `--warmup N`, `--warmup-crop Z,Y,X`: warm up on a centre crop, to save time on big volumes; `2d` uses Y,X.
+  - `--warmup N`, `--warmup-z N`: warm 3D modes up on the N central Z slices at full XY, to save time on big volumes; `2d` always warms up on the full plane. Only Z is cropped because InstanSeg's TorchScript model specialises to the input's XY shape during its first calls. An earlier XY-cropping warm-up made InstanSeg 2D time at 0.8–1.9 s instead of 0.018 s on the A100.
   - `--repeats N`
   - `--cellpose-batch N`, `--cellpose-bf16 auto|on|off`
   - `--instanseg-model`, `--instanseg-batch`
@@ -43,7 +43,7 @@ With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object c
 ## benchmark.py design
 
 - **Cases.** `cellpose_cases` and `instanseg_cases` load the model once and return `{mode: Case}`. A `Case` holds an input array and `fn(input) -> labels`. `run_case`:
-  - warms up on the input, or on its centre crop with `--warmup-crop`;
+  - warms up on the input, or on its central Z slices with `--warmup-z`;
   - runs the timed repeats with `torch.cuda.synchronize`;
   - records peak allocated/reserved GPU memory;
   - catches exceptions (e.g. CUDA OOM), so one failing case doesn't stop the rest.
@@ -65,6 +65,22 @@ With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object c
   - host RSS (psutil) → `peak_host_mem_mb`, always on;
   - with `--log-gpu`, NVML utilisation and memory. The GPU is found **by UUID** from `torch.cuda.get_device_properties(dev).uuid`, because indices differ under `CUDA_VISIBLE_DEVICES`. If NVML is unavailable (e.g. on a MIG instance), it warns and GPU sampling is disabled.
 - Cellpose bfloat16 is turned on automatically only for compute capability ≥ 8 (Ampere or newer). On older GPUs bfloat16 is emulated and very slow.
+- **`gc.collect()` after each model's cases.** The stage-timing wrappers create a reference cycle (model → wrapper → model), so `del` alone doesn't free the model. Without the collect, Cellpose's weights stayed on the GPU and InstanSeg's peak memory read 624 MB instead of about 40 MB.
+
+## Where the time goes (A100, baseline command, stage 1 run 2026-12-01)
+
+| case | median s | net_s | masks_s (stitch_s) | GPU util |
+|---|---|---|---|---|
+| Cellpose 2d | 0.193 | 0.122 | 0.055 | 56% |
+| Cellpose 3d | 115.0 | 113.0 | 0.68 | 86% |
+| Cellpose 3d-stitch | 11.3 | 6.70 | 3.73 (0.34) | 62% |
+| InstanSeg 2d | 0.0185 | 0.0185 | n/a | (case too short to sample) |
+| InstanSeg 3d-stitch | 1.16 | 0.84 | n/a (0.32) | 30% |
+
+- **Native Cellpose 3D is network-bound, not CPU-bound:** the network is 98% of the time, the GPU is busy 86% of the time, and mask building runs on the GPU. Most of the cost comes from Z resampling (311 resampled slices, plus 512 XZ and 512 YZ planes). This is why batch 8 → 64 barely helped.
+- In `3d-stitch`, building masks slice by slice is about a third of Cellpose's time. The CPU-side `stitch3D` is about 0.33 s for both models, which is 28% of InstanSeg's time.
+- Times were about 3% slower than the earlier baseline (3d 115.0 vs 111.8 s). The cause is not established: it could be the instrumentation, or a different node. Object counts matched exactly.
+- **Utilisation is only meaningful for cases lasting several seconds.** Sampling is at 4 Hz, and NVML averages over its own window, so sub-second cases (e.g. InstanSeg 2D at about 90 ms in total) give meaningless figures.
 
 ## Results CSV columns (non-obvious ones)
 

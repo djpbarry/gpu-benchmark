@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import os
 import platform
 import statistics
@@ -47,7 +48,7 @@ FIELDS = [
     # identity
     "model", "mode", "task", "input_shape", "error",
     # timing
-    "model_load_s", "read_s", "warmup", "warmup_crop", "repeats",
+    "model_load_s", "read_s", "warmup", "warmup_z", "repeats",
     "mean_s", "median_s", "std_s", "min_s",
     "net_s", "masks_s", "stitch_s", "other_s",
     "cpu_s_median",
@@ -102,17 +103,16 @@ def read_xy_pixel_size(path: Path) -> float | None:
         return None
 
 
-def centre_crop(arr: np.ndarray, crop_zyx: tuple[int, int, int] | None) -> np.ndarray:
-    """Centre crop of a (Z, Y, X) or (Y, X) array; sizes larger than the array are clipped."""
-    if crop_zyx is None:
+def central_slices(arr: np.ndarray, n_z: int | None) -> np.ndarray:
+    """The n_z central Z slices of a (Z, Y, X) array at full XY; (Y, X) arrays are returned whole.
+
+    Warm-up crops only Z: InstanSeg's TorchScript model specialises to the input's XY shape
+    during its first calls, so warming up on a smaller XY made the timed runs slow.
+    """
+    if n_z is None or arr.ndim != 3 or n_z >= arr.shape[0]:
         return arr
-    sizes = crop_zyx[-arr.ndim:]
-    slices = []
-    for n, s in zip(arr.shape, sizes):
-        s = min(s, n)
-        start = (n - s) // 2
-        slices.append(slice(start, start + s))
-    return arr[tuple(slices)]
+    start = (arr.shape[0] - n_z) // 2
+    return arr[start : start + n_z]
 
 
 def pkg_version(name: str) -> str:
@@ -253,13 +253,13 @@ def run_case(
     timer: StageTimer,
     sampler: Sampler,
     warmup: int,
-    warmup_crop: tuple[int, int, int] | None,
+    warmup_z: int | None,
     repeats: int,
 ) -> np.ndarray | None:
     """Warm up, then time `repeats` runs of the case. Returns the last labels."""
     labels = None
     try:
-        warm_input = centre_crop(case.input, warmup_crop)
+        warm_input = central_slices(case.input, warmup_z)
         for _ in range(warmup):
             case.fn(warm_input)
             sync(device)
@@ -422,7 +422,7 @@ def build_row(res: Result, case: Case | None, ctx: dict, load_s: float) -> dict:
         "model_load_s": round(load_s, 3),
         "read_s": round(ctx["read_s"], 3),
         "warmup": ctx["warmup"],
-        "warmup_crop": ctx["warmup_crop"],
+        "warmup_z": ctx["warmup_z"],
         "repeats": len(t),
         "mean_s": round(statistics.mean(t), 4) if t else "",
         "median_s": round(med, 4) if t else "",
@@ -487,13 +487,11 @@ def write_samples(path: Path, samples: list[dict]) -> None:
 # ------------------------------------------------------------------------- main
 
 
-def parse_crop(text: str | None) -> tuple[int, int, int] | None:
-    if not text:
-        return None
-    parts = [int(p) for p in text.split(",")]
-    if len(parts) != 3 or min(parts) < 1:
-        raise argparse.ArgumentTypeError("--warmup-crop must be Z,Y,X with positive integers")
-    return tuple(parts)
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return value
 
 
 def parse_args() -> argparse.Namespace:
@@ -506,8 +504,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--warmup", type=int, default=1, help="untimed runs before timing")
     p.add_argument(
-        "--warmup-crop", type=parse_crop, default=None, metavar="Z,Y,X",
-        help="warm up on a centre crop of this size instead of the full input (2d uses Y,X)",
+        "--warmup-z", type=positive_int, default=None, metavar="N",
+        help="warm up 3D modes on the N central Z slices (full XY) instead of the whole stack; 2d is unaffected",
     )
     p.add_argument("--repeats", type=int, default=3, help="timed runs per case")
     p.add_argument("--xy-size", type=float, default=None, help="XY pixel size in µm (default: from TIFF tags)")
@@ -585,7 +583,7 @@ def main() -> None:
     ctx = {
         "read_s": read_s,
         "warmup": args.warmup,
-        "warmup_crop": ",".join(map(str, args.warmup_crop)) if args.warmup_crop else "",
+        "warmup_z": args.warmup_z if args.warmup_z is not None else "",
         "ru_maxrss_mb": ru_maxrss_mb,
         "image": str(args.image),
         "file_bytes_on_disk": args.image.stat().st_size,
@@ -650,7 +648,7 @@ def main() -> None:
                 print(f"  {mode} on {case.input.shape}")
                 res = Result(name, mode, case.input.shape)
                 labels = run_case(
-                    res, case, device, timer, sampler, args.warmup, args.warmup_crop, args.repeats
+                    res, case, device, timer, sampler, args.warmup, args.warmup_z, args.repeats
                 )
                 row = build_row(res, case, ctx, load_s)
                 writer.write(row)
@@ -660,7 +658,11 @@ def main() -> None:
                 if args.save_masks and labels is not None:
                     tifffile.imwrite(args.outdir / f"{stamp}_{name}_{mode}_labels.tif", labels.astype(np.uint32))
 
+            # The stage-timing wrappers create reference cycles (model -> wrapper -> model), so
+            # the model is only freed by the cycle collector. Without this, the previous model's
+            # weights stay on the GPU and inflate the next model's peak memory.
             del cases
+            gc.collect()
             if device.type == "cuda":
                 torch.cuda.empty_cache()
     finally:
