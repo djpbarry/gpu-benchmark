@@ -153,6 +153,11 @@ With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object c
 - `--log-gpu` needs `nvidia-ml-py` (imported as `pynvml`), and host memory sampling needs `psutil`. Both are declared in `pixi.toml`.
 - Cellpose's cpsam weights are about 1.15 GB and download on first run. HPC compute nodes may have no internet, so run once on a login node first to cache the weights.
 
+## Status
+
+- Stages 1 and 2 of the brief are done and verified on the A100.
+- Stage 3 (ladder) is **on hold**. The published PlantSeg lateral-root data is only crops (≤124 MiB, probably single-channel uint8) with cell-instance labels and binary nuclei masks. There is no full two-channel time point and no nuclei instance ground truth, so it doesn't match brief §4.1. Findings and options are in brief §7 decision 13.
+
 ## Test data
 
 `test_data/18.06.10_Experiment.lif_7.ome.tiff` is **not** a real OME-TIFF. It is an ImageJ hyperstack (ZCYX = 60×3×512×512, uint8, about 31.3 MiB on disk) that was exported from a Leica `.lif` file. It is read through bioio with the `bioio-tifffile` plugin. bioio can't parse its pixel size, so `read_xy_pixel_size` reads the TIFF resolution tags instead (≈0.1924 µm/px). The Z step is not stored in the file. Channel 0 is the nuclear stain and channel 2 is a membrane marker.

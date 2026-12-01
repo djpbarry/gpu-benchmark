@@ -373,3 +373,34 @@ Check licence, file format and bit depth for each before writing loaders. Items 
     - The Cellpose cells-pass input is set by `--cellpose-cells-input
       membrane|membrane+nuclear`, defaulting to `membrane+nuclear` until the cells-input test
       (decision 3) decides.
+13. **Stage 3 on hold: the published lateral-root data doesn't match §4.1 (logged
+    2026-12-01).** Found by looking up the data only; nothing was downloaded.
+    - **PlantSeg OSF** (`osf.io/uzq3w`, component LateralRootPrimordia `osf.io/2rszy`; file
+      lists from the OSF API) holds only crops:
+      - `train`: 21 files `Movie*_t*_crop_gt.h5`, 21–109 MiB
+      - `val`: 2 files, 58–64 MiB
+      - `test`: 4 files, 62–112 MiB
+      - `nuclei`: 3 files `t000{15,30,45}_s01_uint8_cropped_gt.h5`, 87–124 MiB, described as
+        for training a nuclei **binary-mask** CNN
+    - Per the OSF wiki and PlantSeg docs (not yet confirmed by opening a file): HDF5 with `raw`
+      (uint8) and `label` (uint16, cell instances); voxel size 0.25 × 0.1625 × 0.1625 µm (ZYX).
+      No licence is declared on OSF. BioImage Archive S-BIAD1367 mirrors the same cell-boundary
+      data.
+    - **How this differs from §4.1:**
+      - no full ~2048×1050×486 time points (each file is at most about 124 MiB of uint8);
+      - each file is probably single-channel (not confirmed);
+      - no nuclei **instance** ground truth (only binary masks);
+      - so the "dense nuclei + cells ground truth on ~1000×450×200" in §4.1 isn't from this
+        release. It may come from the lifted-multicut paper (arXiv 1905.10535); not checked.
+    - **Other leads, unchecked:** GoNuclear's training data (BioImage Archive S-BIAD1026:
+      3D nuclei `.h5`; species and label type not stated on its page). Zenodo 7774145 is a
+      trained model only, not data.
+    - **Consequences:** the OSF crops are too small for the scaling ladder, though their cell
+      labels could serve for cell F1 in stage 4. Nuclei F1 needs another dataset.
+    - **Options when resumed:**
+      1. Download the smallest file (21 MiB) to confirm channels, shape and dtype (needs
+         `h5py`).
+      2. Ask the Kreshuk lab for the full two-channel movies, or trace where §4.1's numbers
+         came from.
+      3. Use a different large volume for the ladder and keep the lateral-root crops for cell
+         accuracy only.
