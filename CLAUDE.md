@@ -74,7 +74,7 @@ With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object c
 - **Cellpose's nuclei pass gives the same counts as nuclei-only** (7, 53, 38), as it should. `both` costs about 2–2.3× nuclei-only. In `3d-stitch`, the cells pass spends more time building masks than the nuclei pass (`masks_s` 10.1 s in total, against 3.7 s for nuclei alone).
 - **InstanSeg `both` is one call**, about 2.6× the time of `single_channel_nuclei`, and still about 8.6× faster than Cellpose `both` in `3d-stitch`. Its nuclei counts (11, 49) differ from `single_channel_nuclei` (9, 57) because it's a different model fed both channels. `--task cells` alone took 0.031 s in 2D.
 - **Cells input `membrane` vs `membrane+nuclear`** (Cellpose): 15 vs 14 cells in 2D, 28 vs 27 in `3d-stitch`, and about 3% faster. No reason to change the default.
-- **Open: native Cellpose 3D finds 334 cells**, against 27 stitched and 14 in one 2D plane. That's very likely over-segmentation. The Z step of 1 µm is a guess, giving anisotropy 5.2, which stretches the membrane signal 5×. Inspect the mask before using this case. Cells counts in `3d-stitch` also differ a lot between models (27 vs 83); accuracy is for stage 4.
+- **Native Cellpose 3D finds 334 cells**, against 27 stitched and 14 in one 2D plane. Dave inspected the masks (2026-12-01): the segmentation looks fine overall, and the large count comes from **small artefact objects**. Not perfect, but fine for benchmarking. **Raw object counts are therefore a poor measure of quality**; use the stage 4 F1 metrics instead. Cells counts in `3d-stitch` also differ a lot between models (27 vs 83).
 
 ## benchmark.py design
 
