@@ -1,0 +1,349 @@
+# gpu-benchmark: changes for multi-channel and scaling runs
+
+Brief for a coding agent working in `https://github.com/djpbarry/gpu-benchmark`.
+Read the repo's own `CLAUDE.md` and `WORKING_AGREEMENT.md` first and follow their conventions.
+
+---
+
+## 1. Why these changes are needed
+
+The benchmark feeds a national estimate of GPU demand for bioimage analysis. That model needs
+one number per method: **GPU-hours per terabyte of raw acquired data**. The current
+benchmark can't give it reliably, for four reasons:
+
+1. **Only one channel is segmented.** `load_stack` returns a single channel as (Z, Y, X).
+   Real experiments acquire 2–4 channels, and the usual task is nuclei plus whole cells
+   (nuclear stain + membrane marker).
+2. **There is only one data size.** The test file is 60 × 512 × 512, so we can't tell how
+   time scales with volume. We need a size ladder and a fit of time against voxels.
+3. **GPU utilisation isn't measured.** Going from Cellpose batch 8 to 64 barely changed the
+   times, and peak memory was at most 7.8 of 80 GB on an A100. That suggests the GPU is
+   partly idle and CPU-side post-processing dominates, but this is unconfirmed.
+4. **Run metadata is incomplete.** The output CSV doesn't record voxels segmented, channels,
+   dtype, z-step, anisotropy, or the shape after any resampling. These are needed to convert
+   times into GPU-h/TB.
+
+### Facts about the current code, verified by reading it
+- The test file `test_data/18.06.10_Experiment.lif_7.ome.tiff` is an ImageJ hyperstack,
+  ZCYX = 60×3×512×512, uint8, LZW-compressed: 31.3 MiB on disk, 47.2 MB uncompressed.
+  Channel 0 is the nuclear stain and channel 2 a membrane marker. XY pixel size is
+  0.1924 µm; the Z step isn't stored.
+- `2d` segments one middle Z plane. `3d` and `3d-stitch` segment the whole channel-0 stack
+  (15,728,640 voxels).
+- Timings exclude model loading and file reading. They include host↔GPU transfer, inference
+  and CPU-side mask building and stitching: 1 warm-up run, then the median of `--repeats`
+  timed runs.
+- Cellpose is v4 (cpsam), in bfloat16 on compute capability ≥ 8. When `--z-step` is given,
+  `anisotropy = z_step / xy_um` and native `do_3D` resamples Z, so it processes more voxels
+  than were acquired.
+- InstanSeg (`single_channel_nuclei`) gets `pixel_size=xy_um` and rescales internally to its
+  training resolution, so it may process fewer pixels than Cellpose. `--instanseg-batch`
+  above 1 raised a TorchScript error on the A100; the cause isn't known.
+
+### Baseline results to reproduce: A100-SXM4-80GB, channel 0, `--z-step` set
+| model | mode | median s | peak GPU MB | objects |
+|---|---|---|---|---|
+| Cellpose | 2d | 0.19 | 1610 | 7 |
+| InstanSeg | 2d | 0.016 | 40 | 9 |
+| Cellpose | 3d | 111.8 | 7773 | 53 |
+| Cellpose | 3d-stitch | 10.9 | 7773 | 38 |
+| InstanSeg | 3d-stitch | 1.14 | 41 | 57 |
+
+**Requirement: with default arguments, the modified `benchmark.py` must behave as it does
+now** (channel 0 only, same modes, same models), so these numbers stay comparable.
+
+---
+
+## 2. Changes to `benchmark.py`
+
+### 2.1 Multi-channel input
+- Add `--channels INT [INT ...]` (default `0`). With one channel, keep the current (Z, Y, X)
+  path exactly. With several, load (Z, C, Y, X) in the order given.
+- Add `--task {nuclei,cells,both}` (default `nuclei`).
+- **Cellpose (v4 / cpsam):** pass the multi-channel array with the channel axis declared
+  (`channel_axis=1` for ZCYX in 3D; for the 2D plane, the axis of the (C, Y, X) array). Order
+  the channels **membrane first, then nuclear**. cpsam takes up to 3 input channels and pads
+  or truncates beyond that.
+  *Verify the v4 `eval` signature (`channel_axis`, `z_axis`, and whether the old `channels=`
+  argument is ignored) against the installed version before coding. Don't rely on Cellpose
+  ≤3 documentation.*
+- **InstanSeg:** add `--instanseg-model fluorescence_nuclei_and_cells` as a supported option.
+  Feed (B, C, Y, X) to `eval_small_image`. Check the installed `instanseg-torch` source for
+  the valid `target` values (likely `"nuclei"`, `"cells"`, `"all_outputs"`) and the output
+  shape when both are returned. In `3d-stitch`, stitch each output (nuclei, cells) separately
+  with `cellpose.utils.stitch3D`.
+- Report object counts per output: `n_nuclei` and `n_cells` (blank when not produced).
+- Normalise each channel independently. Check whether each library already does this.
+
+### 2.2 Record what is needed for unit conversion
+Add these columns to the results CSV. Keep the existing columns.
+
+| column | meaning |
+|---|---|
+| `channels_acquired` | channels in the source file |
+| `channels_segmented` | number of channels passed to the model |
+| `channel_indices` | e.g. `2;0` |
+| `task` | nuclei / cells / both |
+| `dtype`, `bytes_per_voxel` | of the source data |
+| `shape_zyx` | acquired shape of the region processed (one plane for `2d`) |
+| `voxels_acquired_per_channel` | product of `shape_zyx` |
+| `bytes_acquired_all_channels` | voxels × channels_acquired × bytes_per_voxel (uncompressed) |
+| `file_bytes_on_disk` | for reference only; never use it for normalisation |
+| `xy_um`, `z_step_um`, `anisotropy` | as used |
+| `resampled_shape_zyx` | shape after Cellpose's Z resampling in `3d`, when it can be determined; else blank |
+| `cellpose_batch`, `instanseg_batch`, `bf16` | settings |
+| `cellpose_version`, `instanseg_version`, `torch_version`, `cuda_version`, `gpu_name` | environment |
+| `s_per_megavoxel` | median_s / voxels_acquired_per_channel × 1e6 |
+| `gpuh_per_teravoxel` | median_s / voxels_acquired_per_channel × 1e12 / 3600 |
+| `gpuh_per_TB_raw` | median_s / bytes_acquired_all_channels × 1e12 / 3600 |
+| `peak_gpu_mem_mb_reserved` | `torch.cuda.max_memory_reserved` alongside the existing allocated figure |
+
+### 2.3 GPU and CPU utilisation
+- Add `--log-gpu`. During the **timed repeats only**, sample GPU utilisation and memory at
+  ≥ 2 Hz: `pynvml` in a background thread, or an `nvidia-smi dmon -s um -d 1` subprocess.
+  Stop sampling between cases.
+- Record `gpu_util_mean`, `gpu_util_max` and `gpu_mem_util_mean` per case, and write the raw
+  samples to `results/<stamp>_<model>_<mode>_gpu.csv`.
+- Record CPU time per repeat (`time.process_time()` delta) beside wall time, and report
+  `cpu_s_median`. If CPU time is close to wall time while GPU utilisation is low, the case is
+  CPU-bound. That is the hypothesis being tested.
+
+### 2.4 Warm-up on large volumes
+A warm-up run on a ~1 Gvoxel volume costs as much as a timed run. Add
+`--warmup-crop Z,Y,X`: when set, warm up on a centre crop of that size instead of the full
+input. Default: unset, which keeps current behaviour.
+
+### 2.5 Optional
+- **InstanSeg batch > 1:** reproduce the TorchScript error and record the traceback in
+  `CLAUDE.md`. Fix it only if the fix is straightforward. Batching may matter for throughput.
+- **Cellpose 3 comparison:** add a second pixi environment with `cellpose>=3,<4` and its
+  `nuclei` model, to price the lighter model. Keep it separate from the v4 environment.
+
+---
+
+## 3. New scripts
+
+### 3.1 `make_ladder.py`: crops at controlled sizes
+- Input: one large multi-channel volume (see §4) and a list of crop sizes.
+- Output: one OME-TIFF per size, **at the source dtype (keep 16-bit)**, with physical pixel
+  sizes in the OME metadata. Also write a sidecar `ladder.csv` (file, shape, xy_um,
+  z_step_um, channels).
+- Crops are centred on the same point (for the lateral-root data, the primordium / the
+  ground-truth cut-out), so image content stays comparable across sizes.
+- Default ladder: two axes varied separately, plus the full volume.
+  - XY ladder at fixed Z = 120: 256², 512², 1024², 2048×1050
+  - Z ladder at fixed XY = 1024²: 30, 60, 120, 240, 486
+- `benchmark.py` reads pixel size from TIFF resolution tags because bioio can't parse it from
+  ImageJ hyperstacks. Either make sure the crops carry sizes that the existing path reads, or
+  have the run script always pass `--xy-size` and `--z-step` explicitly. The second option is
+  preferred.
+
+### 3.2 `run_ladder.sh` (+ an example SLURM script)
+- Loops over `ladder.csv` and calls `benchmark.py` for each crop with the same flags. Writes
+  every result CSV to one output directory.
+- Two configurations per crop: `--channels 0 --task nuclei` (baseline) and
+  `--channels 2 0 --task both` (realistic). For InstanSeg, use `single_channel_nuclei` and
+  `fluorescence_nuclei_and_cells` respectively.
+- On large crops, allow `--repeats 2` and use `--warmup-crop`.
+- Out-of-memory errors are expected for native Cellpose `3d` on large crops. `run_case`
+  already catches them; the run must continue and record the error.
+- Write outputs only inside the repo's `results/` directory or a path given on the command
+  line.
+
+### 3.3 `fit_scaling.py`: the number the demand model needs
+- Concatenate all result CSVs. For each (model, mode, task, channels_segmented), fit
+  `median_s = a + b × voxels_acquired_per_channel` by ordinary least squares, separately for
+  the XY and Z ladders.
+- Report `a` (fixed cost, s), `b` converted to `gpuh_per_teravoxel`, R², number of points, and
+  the largest size that ran without out-of-memory errors.
+- Flag non-linearity: fit log(time) against log(voxels) and report the exponent; ~1 means
+  linear.
+- Outputs: `scaling_fit.csv` and one plot of time against voxels per method (log–log, points
+  plus fitted line).
+
+### 3.4 `evaluate_masks.py`: is the cheap method good enough?
+- Inputs: label TIFFs from `--save-masks`, plus ground truth (lateral-root nuclei and cells,
+  NIS3D or BlastoSPIM nuclei).
+- Metrics: precision, recall and F1 at IoU 0.5 and 0.75, matching 3D instances by IoU.
+  `cellpose.metrics.average_precision` or a small Hungarian-matching implementation are both
+  fine; check that the chosen function handles 3D label arrays.
+- Evaluate only inside the ground-truth cut-out.
+- Output: `accuracy.csv` with one row per (model, mode, task, dataset).
+
+---
+
+## 4. Datasets
+
+Check licence, file format and bit depth for each before writing loaders. Items marked
+*(check)* were not confirmed when this brief was written.
+
+1. **Arabidopsis lateral root, light-sheet (PlantSeg). Main dataset for the ladder and the
+   multi-channel runs.**
+   - Two channels (membrane, nuclei). Time-lapse; each time point is ~2048 × 1050 × 486
+     voxels at 0.1625 × 0.1625 × 0.25 µm.
+   - Dense ground truth for nuclei and cells on a ~1000 × 450 × 200 cut-out.
+   - Download via the PlantSeg OSF project linked from the PlantSeg GitHub README.
+   - File format is probably HDF5 with `raw` / `label` datasets *(check)*; bit depth *(check)*.
+   - One time point is enough for the ladder; use a second for a repeat.
+   - Z anisotropy is only ~1.5, so native 3D's Z resampling is modest here.
+2. **Allen Cell WTC-11 hiPSC fields of view. Realistic many-file confocal workload.**
+   - Spinning-disk, 16-bit OME-TIFF, 624 × 924 pixels at 0.108 µm, ~65 Z planes at 0.29 µm
+     *(check)*. Channels: DNA, membrane, tagged structure, brightfield.
+   - Source: `open.quiltdata.com/b/allencell/tree/aics/hipsc_single_cell_image_dataset`. The
+     full set is ~8 TB, so download **20–50 fields of view only**.
+   - Its nucleus and cell masks are pipeline output, not manual ground truth.
+   - Run each field of view through the `--channels <membrane> <DNA> --task both`
+     configuration and report total time per field of view.
+3. **BlastoSPIM. Anisotropy stress test, with nuclear ground truth.**
+   - Light-sheet mouse embryos, 0.208 µm XY × 2.0 µm Z (anisotropy ~9.6). Single channel.
+   - Run native Cellpose `3d` with and without `--z-step` to isolate the cost of Z resampling.
+   - Source: `blastospim.flatironinstitute.org` (figshare). Sources disagree on total size and
+     licence *(check)*.
+4. **NIS3D. Accuracy check on dense nuclei.**
+   - 6 large embryo volumes (zebrafish, Drosophila, mouse), fully annotated, single channel.
+   - Source: Zenodo 10.5281/zenodo.11456029, or `github.com/yu-lab-vt/NIS3D`.
+
+---
+
+## 5. Acceptance criteria
+
+1. With default arguments, `benchmark.py` on the bundled test file gives the same cases and
+   the same object counts as before, with times within run-to-run noise. The CSV has the new
+   columns added.
+2. `--channels 2 0 --task both` runs for Cellpose (2d, 3d, 3d-stitch) and InstanSeg
+   (`fluorescence_nuclei_and_cells`; 2d, 3d-stitch) on the bundled test file, and reports
+   `n_nuclei` and `n_cells` where produced.
+3. `--log-gpu` produces per-case utilisation summaries and raw sample files.
+4. `make_ladder.py` → `run_ladder.sh` → `fit_scaling.py` runs end to end on the lateral-root
+   time point. It produces `scaling_fit.csv` with `gpuh_per_teravoxel`, fixed cost, R² and the
+   log–log exponent per method.
+5. `evaluate_masks.py` produces F1 at IoU 0.5 for every method on at least one dataset with
+   ground truth.
+6. `CLAUDE.md` is updated: new flags, new scripts, the results CSV schema, and any API facts
+   checked in the installed Cellpose v4 / instanseg-torch versions.
+7. No results are hard-coded or estimated. If a case fails, the error is recorded in the CSV
+   and the run continues.
+
+## 6. Out of scope
+- Converting GPU-h/TB into national demand figures. That happens downstream, from
+  `scaling_fit.csv`.
+- Deconvolution, registration, stitching of tiles or tracking. Segmentation only, for now.
+
+---
+
+## 7. Decisions from review (2026-12-01)
+
+1. **Host out-of-memory errors must not lose results.**
+   - `benchmark.py` appends each case's row to the CSV as soon as the case finishes, not at
+     the end of the run.
+   - `run_ladder.sh` runs each (crop, model, mode) in its own process. If a process dies
+     (e.g. killed by SLURM for exceeding its memory limit, exit 137), the script writes a
+     failed row recording the exit code.
+   - New column `peak_host_mem_mb`: per-case peak RSS. In one-case-per-process runs this is
+     `ru_maxrss`. When several cases share a process, `ru_maxrss` can't be reset between
+     cases, so sample RSS in a background thread instead (the same thread as `--log-gpu`).
+2. **The baseline is tied to an exact command; the defaults are unchanged.** The §1 table came
+   from `benchmark.py --z-step 1 --warmup 2 --repeats 5 --cellpose-batch 64`, not from the
+   defaults (batch 8, 1 warm-up run, 3 repeats). At batch 8, Cellpose `3d` took 135.7 s and
+   `3d-stitch` 12.8 s. Acceptance criterion 1 therefore means:
+   - that exact command reproduces the §1 table, with times within run-to-run noise and the
+     same object counts;
+   - the default command gives the same cases and object counts as before (7, 53, 38, 9, 57;
+     the counts don't depend on batch size).
+   Ignore the "1 warm-up run" in §1's "Facts"; the baseline used 2.
+3. **Cellpose `--task both` is two calls, reported as one row.** cpsam returns a single set of
+   masks per call, so `both` runs:
+   - the nuclear channel alone → nuclei
+   - the cells input → cells
+
+   `median_s` is the median of the summed per-repeat times. New columns `nuclei_pass_s` and
+   `cells_pass_s` hold each call's median time, and `n_nuclei` / `n_cells` come from their
+   respective calls. InstanSeg `fluorescence_nuclei_and_cells` produces both from one call,
+   so its pass columns are blank.
+   **Open:** the cells input may be membrane + nuclear or membrane alone. During
+   implementation, test both on the bundled test file, inspect the masks to see whether
+   membrane + nuclear makes cpsam segment nuclei instead of cells, record the outcome in
+   `CLAUDE.md`, and pick the input accordingly.
+4. **A GPU-hour is wall-clock time with the GPU allocated.** All `gpuh_per_*` columns use
+   median wall time.
+   - With `--log-gpu`, add `gpu_busy_s` (median wall time × mean GPU utilisation) to show how
+     much of the allocated time the GPU was working. It is informational only and never used
+     for the headline figure.
+   - Add `read_s`: the time to read the input file, measured once per run, next to the
+     existing `model_load_s`.
+   - `fit_scaling.py` reports the per-job fixed cost as `model_load_s + read_s + a`. Its
+     output notes that `a` alone excludes model loading and file reading. This matters when
+     the data comes as many small files (e.g. Allen Cell).
+5. **Test the CPU-bound hypothesis by timing stages; CPU time is secondary.**
+   `process_time()` adds up all threads, so comparing it with wall time can't show whether a
+   case is CPU-bound.
+   - **Cellpose:** on the loaded model instance, wrap `_run_net` and `_compute_masks` (the two
+     calls `CellposeModel.eval` makes in v4) with timers that call CUDA synchronize. Report
+     `net_s` and `masks_s` (medians) from the same timed repeats, at no extra cost. If either
+     method is missing (renamed in a later release), leave the columns blank and warn.
+   - **Both models, `3d-stitch`:** report `stitch_s` for the `stitch3D` call. For Cellpose,
+     stitching happens inside `_compute_masks`, so wrap or derive it if possible; otherwise
+     leave it blank. InstanSeg post-processing happens inside the TorchScript model and can't
+     be split.
+   - Keep `cpu_s_median` as a secondary column. Record `cpu_threads` (`SLURM_CPUS_PER_TASK`
+     if set, plus `torch.get_num_threads()`) so it can be interpreted.
+   - Don't assume the hypothesis is true: v4 may build some masks on the GPU.
+6. **GPU and host memory sampling uses a pynvml thread at 4 Hz.** `nvidia-smi dmon` can't
+   sample faster than once a second.
+   - Find the GPU through NVML by the UUID torch reports
+     (`torch.cuda.get_device_properties(dev).uuid`; NVML expects the `GPU-` prefix), not by
+     index. Under SLURM, `CUDA_VISIBLE_DEVICES` renumbers the devices.
+   - Each sample records the timestamp, GPU utilisation %, GPU memory used, and host RSS
+     (psutil). Sample only during timed repeats.
+   - The same thread supplies `peak_host_mem_mb` (decision 1).
+   - Dependencies: `nvidia-ml-py` and `psutil` (added to `pixi.toml` 2026-12-01).
+   - Document in `CLAUDE.md` that NVML utilisation is the fraction of time any kernel was
+     running, not how busy the GPU's cores were.
+7. **Crops record their position; evaluation ignores edge objects, but full scores are kept
+   too.**
+   - `ladder.csv` adds `source_file`, `timepoint`, and `origin_z`, `origin_y`, `origin_x` (the
+     crop's start in the source volume, in voxels).
+   - `evaluate_masks.py` takes the ground-truth cut-out's origin as an argument, or reads it
+     from the ground-truth file if stored. It uses the crop origin to place predictions in the
+     same coordinates before clipping both to the cut-out.
+   - Headline metrics (`f1_050`, `f1_075`, with precision and recall) ignore objects that touch
+     the edge:
+     - ground-truth objects touching the cut-out edge are excluded;
+     - predicted objects are dropped if they touch the edge or if their best match is an
+       excluded ground-truth object.
+   - Also report `n_gt_excluded` and `n_pred_excluded`, plus `f1_050_all` and `f1_075_all`,
+     which clip both and count every object.
+8. **Small items.**
+   - `resampled_shape_zyx` = `(int(Z × anisotropy), Y, X)`. This is Cellpose v4's own formula
+     (`CellposeModel._run_net`); the baseline gives 311×512×512. Fill it only for native `3d`.
+     Checked in the installed v4: the network runs on the resampled volume, and with
+     `resample=True` (the default) the flows are resized back to the acquired shape before
+     masks are built. So only the network stage pays for the extra Z slices, and `net_s`
+     includes the resize back.
+   - `--save-masks` writes labels as `uint32`, not `uint16`, to avoid wraparound above 65,535
+     objects.
+   - `h5py` is added (by Dave, via `pixi add`) only when the PlantSeg loader is written and the
+     format is confirmed. `make_ladder.py` writes OME-TIFF with tifffile. `run_ladder.sh`
+     always passes `--xy-size` and `--z-step`, so `bioio-ome-tiff` isn't needed.
+   - The optional Cellpose 3 environment is a separate pixi feature with its own solve group.
+     Deferred until the main work is done.
+   - Channel order for cpsam: compare `--channels 2 0` with `--channels 0 2` on the test file,
+     in the same session as the cells-input test (decision 3), and record the result in
+     `CLAUDE.md`.
+9. **Work in stages.** Dave runs and checks each stage on the HPC before the next starts.
+   1. Write each CSV row as soon as its case finishes; metadata, unit-conversion and `gpuh_*`
+      columns; `read_s`; stage timing (`net_s`, `masks_s`, `stitch_s`); `--log-gpu` with host
+      memory sampling; `--warmup-crop`; `uint32` masks.
+      *Check:* the pinned baseline command (decision 2) reproduces the §1 table, and stage
+      timing shows where Cellpose's time goes.
+   2. `--channels`, `--task`, Cellpose `both` as two calls, InstanSeg
+      `fluorescence_nuclei_and_cells`; tests of the cells input and channel order.
+      *Check:* multi-channel cases run and the counts look sensible.
+   3. PlantSeg loader (after the format check and `h5py`), `make_ladder.py`, `run_ladder.sh`
+      (one process per case) with an example SLURM script, `fit_scaling.py`.
+      *Check:* end to end, producing `scaling_fit.csv`.
+   4. `evaluate_masks.py` on the lateral-root ground truth.
+      *Check:* F1 for every method.
+   5. Allen Cell / BlastoSPIM / NIS3D, InstanSeg batch > 1, the Cellpose 3 environment
+      (optional or as needed).
+   Stage 1's results may change the priorities of later stages.
