@@ -15,7 +15,8 @@ GPU benchmark of deep-learning nuclear segmentation (**Cellpose** v4 / cpsam and
   - `--models cellpose instanseg`, `--modes 2d 3d 3d-stitch`
   - `--z-step <um>`: the physical Z step, **not** a ratio; anisotropy = z_step / xy_um. Needed for correct Cellpose 3D.
   - `--xy-size <um>`: overrides the size read from the TIFF tags.
-  - `--warmup N`, `--warmup-z N`: warm 3D modes up on the N central Z slices at full XY, to save time on big volumes; `2d` always warms up on the full plane. Only Z is cropped because InstanSeg's TorchScript model specialises to the input's XY shape during its first calls. An earlier XY-cropping warm-up made InstanSeg 2D time at 0.8–1.9 s instead of 0.018 s on the A100.
+  - `--warmup N`, `--warmup-z N`: warm 3D modes up on the N central Z slices at full XY, to save time on big volumes; `2d` always warms up on the full plane. Only Z is cropped so the warm-up uses the same per-slice input shape as the timed runs.
+  - **Open problem: InstanSeg warm-up.** On the A100, InstanSeg's first timed repeats are slow (2D 0.8–1.9 s instead of about 0.02 s; 3d-stitch up to 1.85 s instead of 1.16 s) even after warming up at the full timed shape. Its TorchScript model keeps re-optimising for more calls than the warm-up provides. `diagnose_instanseg_warmup.py` measures how many calls it takes to settle. Until this is fixed, use `--warmup 2` or more and check the per-repeat times.
   - `--repeats N`
   - `--cellpose-batch N`, `--cellpose-bf16 auto|on|off`
   - `--instanseg-model`, `--instanseg-batch`
@@ -65,7 +66,7 @@ With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object c
   - host RSS (psutil) → `peak_host_mem_mb`, always on;
   - with `--log-gpu`, NVML utilisation and memory. The GPU is found **by UUID** from `torch.cuda.get_device_properties(dev).uuid`, because indices differ under `CUDA_VISIBLE_DEVICES`. If NVML is unavailable (e.g. on a MIG instance), it warns and GPU sampling is disabled.
 - Cellpose bfloat16 is turned on automatically only for compute capability ≥ 8 (Ampere or newer). On older GPUs bfloat16 is emulated and very slow.
-- **`gc.collect()` after each model's cases.** The stage-timing wrappers create a reference cycle (model → wrapper → model), so `del` alone doesn't free the model. Without the collect, Cellpose's weights stayed on the GPU and InstanSeg's peak memory read 624 MB instead of about 40 MB.
+- **Cellpose stage wrappers are installed on the class, never on the instance.** A wrapper stored on the instance holds a bound method, so the model refers to itself and isn't freed when its cases are dropped. Its weights (about 600 MB in bf16) then inflate the next model's peak memory: InstanSeg read 624 MB instead of about 40 MB, and even `gc.collect()` didn't help, because the loop variable `case` still held the model. Class-level wrapping avoids the problem; `main()` also deletes `cases` and `case` and calls `gc.collect()` before the next model.
 
 ## Where the time goes (A100, baseline command, stage 1 run 2026-12-01)
 

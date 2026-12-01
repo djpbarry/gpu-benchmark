@@ -348,10 +348,13 @@ Check licence, file format and bit depth for each before writing loaders. Items 
       (optional or as needed).
    Stage 1's results may change the priorities of later stages.
 10. **`--warmup-crop Z,Y,X` (§2.4) is replaced by `--warmup-z N`.** Warm-up uses the N central
-    Z slices at full XY; `2d` always warms up on the full plane. On the A100, warming up
-    InstanSeg on a 256×256 crop made its 2D timed runs take 0.8–1.9 s instead of 0.018 s,
-    because its TorchScript model specialises to the XY input shape during its first calls.
-    The `--warmup-crop` references in §3.2 and §7.9 now mean `--warmup-z`. (2026-12-01)
+    Z slices at full XY, so it uses the same per-slice shape as the timed runs; `2d` always
+    warms up on the full plane. The `--warmup-crop` references in §3.2 and §7.9 now mean
+    `--warmup-z`. (2026-12-01)
+    The first reason given for this, that XY cropping caused InstanSeg's slow first repeats,
+    was **wrong**: they were just as slow with a full-XY warm-up. InstanSeg's TorchScript
+    model needs more calls to settle than the warm-up gives it. This is an open issue,
+    measured by `diagnose_instanseg_warmup.py`.
 11. **Stage 1 finding: native Cellpose 3D is network-bound, not CPU-bound** (§1.3's
     hypothesis): the network is 98% of the time and the GPU is busy 86%. Details are in
     `CLAUDE.md`, "Where the time goes".

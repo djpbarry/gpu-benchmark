@@ -316,11 +316,16 @@ def cellpose_cases(args, stack, plane, device, anisotropy, timer):
 
     # Stage timing: CellposeModel.eval (v4) calls self._run_net then self._compute_masks, and
     # stitches 3d-stitch planes with utils.stitch3D inside _compute_masks.
+    # Wrap at class level, not on the instance: a wrapper stored on the instance holds a bound
+    # method, i.e. a reference cycle (model -> wrapper -> model). The model then isn't freed when
+    # its cases are dropped, and its weights inflate the next model's peak GPU memory.
+    cls = type(model)
     for name, attr in (("net_s", "_run_net"), ("masks_s", "_compute_masks")):
-        if hasattr(model, attr):
-            setattr(model, attr, timer.wrap(name, getattr(model, attr)))
-        else:
+        orig = getattr(cls, attr, None)
+        if orig is None:
             warnings.warn(f"CellposeModel.{attr} not found; {name} will be blank.")
+        elif not hasattr(orig, "__wrapped__"):
+            setattr(cls, attr, timer.wrap(name, orig))
     if not hasattr(utils.stitch3D, "__wrapped__"):
         utils.stitch3D = timer.wrap("stitch_s", utils.stitch3D)
 
@@ -640,6 +645,7 @@ def main() -> None:
                         rows.append(row)
                 continue
 
+            case = None
             for mode in args.modes:
                 if mode not in cases:
                     print(f"  {mode}: not supported by {name}, skipping")
@@ -658,10 +664,9 @@ def main() -> None:
                 if args.save_masks and labels is not None:
                     tifffile.imwrite(args.outdir / f"{stamp}_{name}_{mode}_labels.tif", labels.astype(np.uint32))
 
-            # The stage-timing wrappers create reference cycles (model -> wrapper -> model), so
-            # the model is only freed by the cycle collector. Without this, the previous model's
-            # weights stay on the GPU and inflate the next model's peak memory.
-            del cases
+            # Drop every reference to this model's cases (the loop variable included) before
+            # collecting, so its weights are off the GPU before the next model is measured.
+            del cases, case
             gc.collect()
             if device.type == "cuda":
                 torch.cuda.empty_cache()
