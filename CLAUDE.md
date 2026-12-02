@@ -157,6 +157,9 @@ With batch 8, Cellpose `3d` took 135.7 s and `3d-stitch` 12.8 s. The 3D object c
 
 - Stages 1 and 2 of the brief are done and verified on the A100.
 - Stage 3 (ladder) is **on hold**. The published PlantSeg lateral-root data is only crops (≤124 MiB, probably single-channel uint8) with cell-instance labels and binary nuclei masks. There is no full two-channel time point and no nuclei instance ground truth, so it doesn't match brief §4.1. Findings and options are in brief §7 decision 13.
+- Stage 3 data check (option 1 of decision 13), run on the HPC because the OSF API returns 502 to scripts from the Windows machine:
+  - `fetch_osf_lateral_root.py` lists OSF component `2rszy` (following pagination). `--download train nuclei --outdir DIR` fetches the smallest file in each named folder.
+  - `inspect_h5.py FILE.h5 ...` prints each group and dataset with its attributes, shape, dtype and chunking. `uint8` and float data get percentiles, and distinct values when there are few (binary masks). Wider integer data is read as labels: number of labels, object sizes and the bounding boxes of the 3 largest.
 
 ## Test data
 
