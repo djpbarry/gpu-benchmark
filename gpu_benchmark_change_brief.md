@@ -404,3 +404,39 @@ Check licence, file format and bit depth for each before writing loaders. Items 
          came from.
       3. Use a different large volume for the ladder and keep the lateral-root crops for cell
          accuracy only.
+14. **Main dataset switched to BioImage Archive S-BIAD1026 (GoNuclear, Arabidopsis ovules)
+    (Dave, 2026-12-02).** This replaces §4.1 for the ladder, the multi-channel runs and nuclei
+    accuracy.
+    - **Why:** OSF downloads failed with HTTP 500 on 2026-12-02, from scripts and from the
+      browser. The listing worked: `2rszy`'s data is in child components `train`/`val`/`test`/
+      `nuclei`, which `fetch_osf_lateral_root.py` now handles. The lateral-root data didn't
+      match §4.1 anyway (decision 13). The BIA mirror S-BIAD1367 holds the same crops only (largest
+      raw file 108 MiB).
+    - **S-BIAD1026 facts, from BIA metadata and file lists (not yet confirmed by opening the
+      files):**
+      - Leica SP8 confocal, 63×, voxel 0.126 × 0.126 × 0.33 µm (anisotropy ≈ 2.6, against ~1.5
+        for the lateral root). Bit depth "12 or 16 bit". Licence CC0.
+      - Channels are separate TIFFs per stack: cell wall (SR2200) and nuclei (TO-PRO-3), e.g.
+        `420_cellwall.tif` + `420_n_stain_TO-PRO-3.tif`. Training stacks also have
+        H2B-tdTomato. Equal file sizes suggest the channels share a voxel grid.
+      - Ladder source: `Figure_4_Cell_nuclei_linking_Analysis.zip` (8.69 GB). Volume `3-I/420` is
+        3552 MiB per channel (≈ 1.86 G voxels if uncompressed 16-bit). `2-IV/450` is 2026 MiB.
+        Their `*_cellseg.tif` / `*_nseg.tif` are segmentation outputs, **not ground truth**.
+      - Accuracy source: `Training image dataset_Tiff Files.zip` (2.80 GB), stacks 1135, 1136,
+        1137, 1139 and 1170, 264–670 MiB per channel. `*_n_stain_StarDist_goldGT.tif` holds
+        proofread nuclei instance labels. Whether `*_cellseg.tif` was curated is unknown.
+      - Download: `https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/026/S-BIAD1026/Files/Nuclei_training_segmentation/<zip>`.
+    - **Consequences:**
+      - The ladder sizes in §3.1 (XY up to 2048×1050, Z up to 486) are fitted to the real shape of
+        volume 420 once it is known.
+      - The loader reads two single-channel TIFFs, so no HDF5 loader is needed for the ladder
+        (h5py stays, for `inspect_h5.py`).
+      - The data is confocal plant tissue, not light-sheet.
+    - **First step:** `inspect_tiff.py` on the HPC, to get each file's shape, dtype, real bit
+      depth and pixel-size tags.
+    - **Also surveyed (2026-12-02, metadata only):**
+      - Backup: S-BSST498 (same stains, up to ≈ 1.2 G voxels, no licence stated, no nuclei GT).
+      - Zenodo 22078388 (mouse intestinal organoid, membrane + H2B, CC-BY, probably only ~75–100
+        Z).
+      - NIS3D (nuclei only, up to 170×1920×1920).
+      - Zenodo 6546550: mouse embryo nuclei and membranes as separate volumes.
