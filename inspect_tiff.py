@@ -63,8 +63,11 @@ def describe(path, n_planes, full):
     print(f"== {path}  ({os.path.getsize(path) / 2**20:.1f} MiB on disk)")
     with tifffile.TiffFile(path) as tf:
         page = tf.pages.first
-        print(f"  pages in file: {len(tf.pages)}  compression={page.compression.name}  "
-              f"photometric={page.photometric.name}  bigtiff={tf.is_bigtiff}")
+        # Enum or plain int: files without a PhotometricInterpretation tag give int 0.
+        def name(v):
+            return getattr(v, "name", v)
+        print(f"  pages in file: {len(tf.pages)}  compression={name(page.compression)}  "
+              f"photometric={name(page.photometric)}  bigtiff={tf.is_bigtiff}")
         px = xy_pixel_size_um(page)
         unit = page.tags["ResolutionUnit"].value if "ResolutionUnit" in page.tags else None
         unit = getattr(unit, "name", unit)

@@ -434,6 +434,29 @@ Check licence, file format and bit depth for each before writing loaders. Items 
       - The data is confocal plant tissue, not light-sheet.
     - **First step:** `inspect_tiff.py` on the HPC, to get each file's shape, dtype, real bit
       depth and pixel-size tags.
+    - **Confirmed with `inspect_tiff.py` (2026-12-02):**
+      - **Volume 420** (`3-I/420`): `cellwall` and `n_stain_TO-PRO-3` are each **397 × 1761 ×
+        2664 (ZYX), uint16**, uncompressed ImageJ TIFFs (1.86 G voxels, 3.47 GiB per channel).
+        - XY pixel is **0.0632 µm**, half the 0.126 µm in the study metadata, and Z spacing
+          is 0.2289 µm, so anisotropy is ≈ 3.6.
+        - Values use the full 16-bit range: p99.9 is about 49–53k and the max is 65535, so
+          some pixels are saturated.
+        - `420_cellseg.tif` (397 slices) and `420_nseg.tif` (**398** slices) are uint16
+          label images.
+      - **Training stacks** (e.g. 1135: 264 × 1024 × 1024; 1170: 241 × 754 × 1672) are **uint8**,
+          not 12/16-bit. They are at 0.127 µm XY and about 0.28 µm Z.
+        - In 1135, `cellwall` has 264 slices but `n_stain_TO-PRO-3` and `goldGT` have 263, so
+          the channels don't always have the same Z extent. Which end the extra slice is at
+          is not known.
+        - `*_goldGT.tif` and `*_nseg_initialGT.tif` are uint16 nuclei labels (about 1,000+
+          labels in 16 sampled planes). `*_cellseg` holds cell labels; in some files (e.g.
+          1136) the background is labelled **1**, not 0 (PlantSeg convention).
+      - All files have ImageJ metadata (`spacing`, `unit`) and XY resolution tags with
+        `ResolutionUnit=NONE`. `benchmark.py`'s `read_xy_pixel_size` returns None for that unit,
+        so runs on these files **must pass `--xy-size`** (and `--z-step`), as §3.1 already
+        prefers.
+      - `inspect_tiff.py` had a bug on Fiji-saved files (no PhotometricInterpretation tag gives
+        int 0, not an enum); fixed.
     - **Also surveyed (2026-12-02, metadata only):**
       - Backup: S-BSST498 (same stains, up to ≈ 1.2 G voxels, no licence stated, no nuclei GT).
       - Zenodo 22078388 (mouse intestinal organoid, membrane + H2B, CC-BY, probably only ~75–100
