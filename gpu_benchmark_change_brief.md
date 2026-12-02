@@ -457,6 +457,29 @@ Check licence, file format and bit depth for each before writing loaders. Items 
         prefers.
       - `inspect_tiff.py` had a bug on Fiji-saved files (no PhotometricInterpretation tag gives
         int 0, not an enum); fixed.
+    - **Ladder and resolution (Dave, 2026-12-02):**
+      - Ladder from volume 420, centred on the volume centre (no GT cut-out to centre on):
+        - XY ladder at Z = 120: 256², 512², 1024², 1761², and the full 1761 × 2664;
+        - Z ladder at XY 1024²: 30, 60, 120, 240, 397 (the volume has 397 slices, not the
+          planned 486);
+        - the full volume, 397 × 1761 × 2664 (1.86 G voxels).
+        `120 × 1024²` is on both ladders, so there are 10 crops in total, about 14.9 GB as 2-channel uint16.
+      - **Native resolution (0.0632 µm), no downsampling**, because GPU-h/TB is about the data as
+        acquired.
+      - Crops are ZCYX OME-TIFF with **channel 0 = nuclear, 1 = membrane**. The configurations
+        are `--channels 0 --task nuclei` and `--channels 1 0 --task both`, always with
+        `--xy-size 0.0632 --z-step 0.2289`.
+    - **2D check at native resolution** (local RTX 4070, middle slice z = 198, 1024² centre crop,
+      `--task both`, 2026-12-02):
+      - Cellpose found 51 nuclei (median diameter 69 px ≈ 4.4 µm) and 71 cells (91 px). Cells
+        follow the walls well; nuclei are mostly correct, with a few merges or misses at
+        the edges.
+      - InstanSeg found 55 nuclei and 60 cells. Detection is reasonable, but outlines are
+        blocky (steps of about 8 px, minimum object 2,048 px) and some interior cells are merged.
+        This fits InstanSeg rescaling to its training resolution, so it processes far fewer
+        pixels than were acquired. Keep this in mind when comparing times.
+      - Conclusion: native resolution is usable for both models. Accuracy is scored separately,
+        on the training stacks.
     - **Also surveyed (2026-12-02, metadata only):**
       - Backup: S-BSST498 (same stains, up to ≈ 1.2 G voxels, no licence stated, no nuclei GT).
       - Zenodo 22078388 (mouse intestinal organoid, membrane + H2B, CC-BY, probably only ~75–100
