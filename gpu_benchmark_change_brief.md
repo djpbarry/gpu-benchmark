@@ -486,3 +486,34 @@ Check licence, file format and bit depth for each before writing loaders. Items 
         Z).
       - NIS3D (nuclei only, up to 170×1920×1920).
       - Zenodo 6546550: mouse embryo nuclei and membranes as separate volumes.
+15. **Ladder run design (Dave, 2026-12-02).**
+    - **Crops cut** on the HPC with `make_ladder.py`: the 10 crops of decision 14, with origins
+      consistent with the volume centre (198, 880, 1332).
+    - **Smoke test** on `420_z120_y256_x256` (`--channels 1 0 --task both`, A100, 1 repeat):
+      - It reads as `(120, 2, 256, 256)` uint16, with the right channel roles.
+      - Cellpose `3d`: 122.6 s for both passes, i.e. 2.2 µs per resampled voxel per pass
+        (against 1.4 µs on the test file).
+      - Cellpose `3d-stitch`: 30.6 s, with `masks_s` 17.8 s against `net_s` 11.7 s. That is
+        about 0.12 s per slice per pass, so for small XY, time follows the number of slices
+        more than voxels. Expect a poor linear fit and a log–log exponent below 1 on the XY
+        ladder.
+      - InstanSeg downsamples heavily at 0.0632 µm (3 nuclei / 4 cells in 2D on 256², against
+        Cellpose's 9 / 15), so its times are for much less work than Cellpose's.
+    - **Native Cellpose `3d` is capped at 0.13 G voxels per crop** (up to 120 × 1024²). Larger
+      crops get a row recorded as skipped, with the cap. The full volume was estimated at
+      2.6+ h per pass and more than 80 GB of host RAM for the flows alone. `2d` and
+      `3d-stitch` run on every crop.
+    - **Repeats:** below 0.3 G voxels, 3 repeats and 1 full warm-up. At or above 0.3 G voxels,
+      2 repeats with `--warmup-z 30`.
+    - **Execution:** `run_ladder.sh` writes a task list with one line per case (crop ×
+      configuration × model × mode). It runs as a plain loop or as a SLURM array, one task per
+      line. Each case runs as its own process with its own output directory and CSV; a killed
+      process gets a failed row with its exit code.
+    - **The SLURM example uses placeholders** for partition, memory, time and account, with
+      suggested values per crop size.
+    - **Implemented (2026-12-02):** `ladder_tasks.py` (`list` / `run` / `status` / `collect`),
+      `run_ladder.sh` and `run_ladder.slurm`; usage is in `CLAUDE.md`. A SLURM time limit
+      kills the runner along with the case, so the runner can't always write a failed row.
+      Instead, `run` leaves `started.txt`, and `collect` turns a started task without a
+      result into a `started-no-result` row. `collect` writes `ladder_results.csv`, the input
+      for `fit_scaling.py`.
