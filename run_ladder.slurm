@@ -17,13 +17,12 @@
 #   sbatch --array=75-90 --mem=160G --time=08:00:00 run_ladder.slurm OUTDIR/tasks.tsv
 #
 #SBATCH --job-name=gpu-ladder
-#SBATCH --partition=CHANGE_ME
+#SBATCH --partition=ga100
 #SBATCH --gres=gpu:1                # CHANGE_ME if your cluster names GPU types (e.g. gpu:a100:1)
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --time=08:00:00
 #SBATCH --output=ladder_%A_%a.out
-##SBATCH --account=CHANGE_ME
 
 set -euo pipefail
 TASKS=${1:?usage: sbatch --array=1-N run_ladder.slurm OUTDIR/tasks.tsv}
