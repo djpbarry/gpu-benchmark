@@ -12,6 +12,25 @@ times nucleus and whole-cell segmentation with **[Cellpose](https://github.com/M
 (cpsam)** and **[InstanSeg](https://github.com/instanseg/instanseg)**, in 2D and 3D, and turns the
 times into **GPU-hours per terabyte of raw data**.
 
+## Example results
+
+> **These are results for one dataset on one GPU:** an NVIDIA A100-SXM4-80GB, segmenting nuclei
+> and cells in volume 420 of [S-BIAD1026](https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1026)
+> (two channels, uint16, 0.063 µm XY, 0.229 µm Z). Costs will differ on other GPUs, pixel sizes and
+> image content, so measure your own (step 4 below). Accuracy has not been compared yet.
+
+![GPU-hours per TB for each method](docs/cost_per_tb.png)
+
+![Wall time against data size](docs/scaling.png)
+
+- On this data, InstanSeg was about 13× cheaper than Cellpose. Part of that is because InstanSeg
+  downsamples images this finely sampled. About 80% of its time is CPU stitching, with the GPU
+  mostly idle.
+- Cellpose's native 3D cost about 9× its slice-by-slice mode. It was only run on crops up to
+  0.5 GB.
+- GPU memory was never the limit (at most 8 GB), but host memory was. Cellpose 2D + stitch used
+  93 GB of RAM for the 7.5 GB full volume.
+
 ## Tutorial
 
 ### 1. Install
@@ -134,6 +153,7 @@ pixi run python fit_scaling.py results/ladder/ladder_results.csv
 | `make_ladder.py` | cuts the crop ladder |
 | `ladder_tasks.py`, `run_ladder.sh`, `run_ladder.slurm` | runs one task per crop, model and mode; collects results |
 | `fit_scaling.py` | fits time against size |
+| `plot_results.py` | draws the summary figures in `docs/` from a ladder run |
 | `inspect_tiff.py` | describes TIFF files |
 | `CLAUDE.md`, `gpu_benchmark_change_brief.md` | design notes, results so far, decision log |
 
