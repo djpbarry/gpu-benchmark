@@ -53,7 +53,10 @@ $monitor = Start-Job -ArgumentList $query, $monFile -ScriptBlock {
 }
 try {
     foreach ($t in $all) {
-        if (Get-ChildItem -Path $t.case_dir -Filter "benchmark_*.csv" -ErrorAction SilentlyContinue) {
+        # A result is a benchmark CSV with at least one row; a killed run can leave a header-only file.
+        $done = Get-ChildItem -Path $t.case_dir -Filter "benchmark_*.csv" -ErrorAction SilentlyContinue |
+            Where-Object { (Get-Content $_.FullName | Measure-Object -Line).Lines -gt 1 }
+        if ($done) {
             "task $($t.task_id): already has a result, skipping"
             continue
         }
