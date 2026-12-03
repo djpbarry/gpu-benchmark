@@ -89,6 +89,7 @@ pixi run python make_ladder.py --nuclear nuclei.tif --membrane membrane.tif \
 # b. Build the task list and run it: as a SLURM array (prints the sbatch command), or here with --loop
 ./run_ladder.sh ladder/ results/ladder/
 ./run_ladder.sh ladder/ results/ladder/ --loop
+# (on Windows: powershell -ExecutionPolicy Bypass -File run_ladder.ps1 ladder results\ladder)
 
 # c. Check progress, then collect and fit
 pixi run python ladder_tasks.py status results/ladder/
@@ -153,7 +154,9 @@ pixi run python fit_scaling.py results/ladder/ladder_results.csv
 | `make_ladder.py` | cuts the crop ladder |
 | `ladder_tasks.py`, `run_ladder.sh`, `run_ladder.slurm` | runs one task per crop, model and mode; collects results |
 | `fit_scaling.py` | fits time against size |
+| `run_ladder.ps1` | runs a ladder on a Windows machine, one task at a time |
 | `plot_results.py` | draws the summary figures in `docs/` from a ladder run |
+| `compare_runs.py` | compares two ladder runs, e.g. two GPUs |
 | `inspect_tiff.py` | describes TIFF files |
 | `CLAUDE.md`, `gpu_benchmark_change_brief.md` | design notes, results so far, decision log |
 

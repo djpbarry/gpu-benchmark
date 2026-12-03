@@ -47,6 +47,6 @@ Sections 1–4 are generic and meant to be copied to other repos (or to `~/.clau
 
 ## 5. This project
 
-- **Local machine**: Windows with a GTX 1050 Ti (4 GB), for development checks only (e.g. `pixi run --no-install python -m py_compile benchmark.py`, small API probes). pixi environments: `default` and `gpu-benchmark`. Model downloads and conda-forge access can fail from this machine (certificate errors on the VPN); don't work around them, as the HPC is the target. Dave runs installs.
+- **Local machine**: Windows with an RTX 4070 (12 GB) and 128 GB RAM, for development checks (e.g. `pixi run --no-install python -m py_compile benchmark.py`, small API probes) and, when Dave agrees, local benchmark runs for comparison with the HPC (`run_ladder.ps1`). pixi environments: `default` and `gpu-benchmark`. Model downloads and conda-forge access can fail from this machine (certificate errors on the VPN); don't work around them, as the HPC is the target. Dave runs installs.
 - **HPC** (linux-64, A100): all real runs happen there, run by Dave. Claude writes the commands and the expected results, then records Dave's results in `CLAUDE.md`.
 - **Output locations**: benchmark outputs go under `results/` (or a path given on the command line); temporary files on the local machine go in the scratchpad.
