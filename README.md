@@ -207,9 +207,7 @@ pixi run python fit_scaling.py results/ladder/ladder_results.csv
 | `make_ladder.py` | cuts the crop ladder from a two-channel volume |
 | `ladder_tasks.py`, `run_ladder.sh`, `run_ladder.slurm` | build, run and track one task per case; collect results |
 | `fit_scaling.py` | fits time against size; writes `scaling_fit.csv` and plots |
-| `inspect_tiff.py`, `inspect_h5.py` | print the structure and value range of TIFF / HDF5 files |
-| `diagnose_instanseg_warmup.py` | times InstanSeg's first model calls (warm-up behaviour) |
-| `fetch_osf_lateral_root.py` | lists and downloads the PlantSeg lateral-root data from OSF (not used for the current ladder) |
+| `inspect_tiff.py` | prints the shape, dtype, pixel size and value range of TIFF files |
 | `CLAUDE.md`, `gpu_benchmark_change_brief.md` | detailed design notes, results so far, and the decision log |
 
 There are no automated tests. `pixi run python -m py_compile <file>` is the minimal check.

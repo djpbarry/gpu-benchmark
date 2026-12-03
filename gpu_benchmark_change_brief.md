@@ -430,7 +430,8 @@ Check licence, file format and bit depth for each before writing loaders. Items 
       - The ladder sizes in §3.1 (XY up to 2048×1050, Z up to 486) are fitted to the real shape of
         volume 420 once it is known.
       - The loader reads two single-channel TIFFs, so no HDF5 loader is needed for the ladder
-        (h5py stays, for `inspect_h5.py`).
+        (h5py stays, for `inspect_h5.py`; both `inspect_h5.py` and `fetch_osf_lateral_root.py`
+        were removed on 2026-12-03, so h5py can go too).
       - The data is confocal plant tissue, not light-sheet.
     - **First step:** `inspect_tiff.py` on the HPC, to get each file's shape, dtype, real bit
       depth and pixel-size tags.

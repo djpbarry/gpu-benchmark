@@ -1,3 +1,12 @@
 # pixi environments
 .pixi/*
 !.pixi/config.toml
+
+# Python and IDE files
+__pycache__/
+.idea/
+
+# Benchmark outputs and downloaded data (on the HPC these sit inside the repo directory)
+results/
+plantseg_data/
+ladder_*.out

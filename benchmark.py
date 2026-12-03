@@ -51,7 +51,8 @@ from bioio import BioImage
 DEFAULT_IMAGE = Path("test_data/18.06.10_Experiment.lif_7.ome.tiff")
 SAMPLE_INTERVAL_S = 0.25  # 4 Hz
 # InstanSeg's TorchScript model re-optimises over its first calls. On the A100, the time per
-# call only became steady after about 20 calls (diagnose_instanseg_warmup.py, 2026-12-01).
+# call only became steady after about 20 calls (diagnose_instanseg_warmup.py, 2026-12-01;
+# removed 2026-12-03, see git history).
 INSTANSEG_MIN_WARMUP_CALLS = 20
 
 # Column order of the results CSV. Stage 1 of the change brief; see CLAUDE.md for meanings.
