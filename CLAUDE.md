@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Purpose
 
-GPU benchmark of deep-learning nucleus and cell segmentation (**Cellpose** v4 / cpsam and **InstanSeg**) on 3D fluorescence microscopy, in 2D and 3D. It feeds an estimate of GPU demand, measured in GPU-hours per TB of raw data. The main target is a **Linux HPC**. The Windows machine (GTX 1050 Ti, 4 GB) is only used for development, so don't spend effort on problems that only happen locally (e.g. model downloads failing on the VPN). How we work together is set out in `WORKING_AGREEMENT.md`. The plan for upcoming changes, and the decisions taken on it, are in `gpu_benchmark_change_brief.md` (§7 has the decisions, §7.9 the stages).
+GPU benchmark of deep-learning nucleus and cell segmentation (**Cellpose** v4 / cpsam and **InstanSeg**) on 3D fluorescence microscopy, in 2D and 3D. It feeds an estimate of GPU demand, measured in GPU-hours per TB of raw data. The main target is a **Linux HPC**. The Windows machine (GTX 1050 Ti, 4 GB) is only used for development, so don't spend effort on problems that only happen locally (e.g. model downloads failing on the VPN). How we work together is set out in `WORKING_AGREEMENT.md`. `README.md` is the user-facing overview (install, running on your own data, the ladder workflow, how to read results): update it when flags, scripts or user-visible behaviour change. The plan for upcoming changes, and the decisions taken on it, are in `gpu_benchmark_change_brief.md` (§7 has the decisions, §7.9 the stages).
 
 ## Running
 
