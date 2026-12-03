@@ -517,3 +517,29 @@ Check licence, file format and bit depth for each before writing loaders. Items 
       Instead, `run` leaves `started.txt`, and `collect` turns a started task without a
       result into a `started-no-result` row. `collect` writes `ladder_results.csv`, the input
       for `fit_scaling.py`.
+    - **First HPC run (array job 65668152, tasks 1–20 = all `2d` cases, A100, 2026-12-02):**
+      - All 20 tasks finished, with no failures.
+      - The three 1024² crops (Z = 30, 120, 240) gave identical 2D counts and times, as
+        expected.
+      - Cellpose 2D on 1024²: nuclei-only 0.53 s (51 nuclei), `both` 1.17 s (51 nuclei,
+        71 cells).
+      - InstanSeg `both` on 1024²: 0.042 s (50 nuclei, 54 cells).
+      - **Open: InstanSeg `single_channel_nuclei` fails at native resolution.** It found 0
+        nuclei on the 512² and 1024² crops (7 on 256²), so its 6–9 ms times are for a failed
+        segmentation.
+        - Local probe on the same slice (2026-12-03): results depend erratically on
+          `pixel_size`. At 1024², 0.0632 → 0 nuclei, 0.126 → 6 and 0.25 → 30.
+          `fluorescence_nuclei_and_cells` given the nuclear channel alone also finds 0; given
+          both channels it works (55 nuclei).
+        - **A Gaussian pre-smooth of the nuclear channel (σ = 2, 4 or 8 px) restores
+          detection at the true pixel size:** 9 / 23 / 59 nuclei at 256² / 512² / 1024²,
+          against Cellpose's 9 / 23 / 51.
+        - Likely cause: pixel noise at 0.063 µm survives InstanSeg's ~8× internal
+          downsampling (aliasing). The membrane channel rescues the two-channel model.
+        - **Decision (Dave, 2026-12-03): report it as a finding and don't fix it.** InstanSeg
+          nuclei-only doesn't work on 0.063 µm confocal data without pre-processing.
+          - The ladder still runs the InstanSeg `nuclei` tasks (they're cheap), but
+            `fit_scaling.py` **excludes them from the fit**.
+          - The model comparison uses the two-channel `both` configuration: Cellpose (two calls)
+            against InstanSeg `fluorescence_nuclei_and_cells`.
+          - Pre-smoothing (σ = 2 px) was the alternative and was not adopted.
