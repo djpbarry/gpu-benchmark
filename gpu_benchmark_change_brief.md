@@ -543,3 +543,10 @@ Check licence, file format and bit depth for each before writing loaders. Items 
           - The model comparison uses the two-channel `both` configuration: Cellpose (two calls)
             against InstanSeg `fluorescence_nuclei_and_cells`.
           - Pre-smoothing (σ = 2 px) was the alternative and was not adopted.
+    - **`fit_scaling.py` implemented (2026-12-03)**, as in §3.3, with these choices:
+      - A third fit, `all`, uses every valid crop, including the full volume, which is on
+        neither ladder.
+      - `2d` has one plane size on the Z ladder, so it gets no fit there.
+      - **A change from decision 4:** `read_s` grows with the file, so it isn't added to
+        the fixed cost. `fixed_cost_s` = `model_load_s` + `a`, and reading is reported
+        separately as throughput (`read_gb_per_s`).
