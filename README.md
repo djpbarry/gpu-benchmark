@@ -8,26 +8,15 @@
 ![GitHub](https://img.shields.io/github/license/djpbarry/gpu-benchmark?color=green&style=plastic)
 
 How much GPU time does deep-learning segmentation of 3D fluorescence microscopy need? This repo
-measures it for nucleus and whole-cell segmentation with **[Cellpose](https://github.com/MouseLand/cellpose)
-v4 (cpsam)** and **[InstanSeg](https://github.com/instanseg/instanseg)**. The headline result is
-**GPU-hours per terabyte of raw data**, which can feed estimates of GPU demand for bioimage
-analysis.
+times nucleus and whole-cell segmentation with **[Cellpose](https://github.com/MouseLand/cellpose) v4
+(cpsam)** and **[InstanSeg](https://github.com/instanseg/instanseg)**, in 2D and 3D, and turns the
+times into **GPU-hours per terabyte of raw data**.
 
-It does two things:
+## Tutorial
 
-1. **`benchmark.py`** times both models on one image in 2D, native 3D and slice-by-slice 3D
-   ("3d-stitch"). It records where the time goes (network, mask building, stitching), GPU and
-   host memory, GPU utilisation, and the metadata needed to convert times into GPU-h/TB.
-2. **The scaling ladder** cuts crops of increasing size from one large volume, runs every case in
-   its own process (locally or as a SLURM array), and fits time against data size. The result is
-   a cost per voxel and a fixed cost per job, for each method.
+### 1. Install
 
-The measurements so far were made on an NVIDIA A100-SXM4-80GB. The code runs on any CUDA GPU, and
-on CPU too, slowly.
-
-## Installation
-
-You need [pixi](https://pixi.sh) and, for meaningful timings, an NVIDIA GPU with a recent driver.
+You need [pixi](https://pixi.sh) and an NVIDIA GPU. The code runs on CPU too, but slowly.
 
 ```bash
 git clone https://github.com/djpbarry/gpu-benchmark.git
@@ -35,189 +24,124 @@ cd gpu-benchmark
 pixi install
 ```
 
-- **Linux:** torch comes from PyPI with CUDA included.
-- **Windows:** torch is pinned to the PyTorch `cu126` build (`torch==2.14.1`). Plain PyPI torch is
-  CPU-only on Windows.
-- **Model weights** download on first use: Cellpose's cpsam is about 1.15 GB, and InstanSeg's come
-  from GitHub. If your HPC compute nodes have no internet access, run a quick test on a login
-  node first to cache them.
+Model weights download on first use (Cellpose's are about 1.15 GB). If your HPC compute nodes have
+no internet access, do step 2 on a login node first to cache them.
 
-Check the install with a quick 2D run on the bundled test image:
+### 2. Run the test image
 
 ```bash
 pixi run python benchmark.py --modes 2d --warmup 0 --repeats 1
 ```
 
-## Benchmarking your own image
+This segments one slice of the bundled test image with both models. It prints a table of times,
+memory and object counts, and writes `results/benchmark_<stamp>.csv`.
+
+### 3. Benchmark your own image
 
 ```bash
 pixi run python benchmark.py --image my_stack.tif --xy-size 0.2 --z-step 1.0 \
-    --channels 2 0 --task both --modes 2d 3d-stitch --log-gpu --save-masks
+    --channels 2 0 --task both --modes 2d 3d 3d-stitch --save-masks
 ```
 
-- **Input:** any 3D image that [bioio](https://github.com/bioio-devs/bioio) can read through
-  `bioio-tifffile`, i.e. TIFF, ImageJ hyperstacks and OME-TIFF written by tifffile.
-- **Channels:** `--channels N` is a single nuclear channel. `--channels M N` is
-  `<membrane> <nuclear>`, always in that order.
-- **Task:**
-  - `--task nuclei` (default) segments nuclei from the nuclear channel only.
-  - `--task cells` and `--task both` need two channels.
-  - Cellpose makes one call per output. InstanSeg's `fluorescence_nuclei_and_cells` model
-    produces both outputs in one call.
-- **Pixel size: always pass `--xy-size` and `--z-step` in µm.**
-  - `--z-step` is the physical step, not a ratio. Native Cellpose 3D needs it to set the
-    anisotropy.
-  - InstanSeg uses `--xy-size` to rescale to its training resolution.
-  - The XY size is otherwise read from the TIFF resolution tags, which many files don't set
-    correctly.
-- **Modes:**
-  - `2d` uses the middle Z slice.
-  - `3d` is Cellpose's native 3D. InstanSeg has no 3D model.
-  - `3d-stitch` segments every slice in 2D and links labels across Z by IoU.
-- **Timing:**
-  - `--warmup N` untimed runs come first, then `--repeats N` timed runs; times are medians.
-  - On large volumes, `--warmup-z N` warms 3D modes up on the N central slices only.
-  - InstanSeg always gets at least 20 warm-up model calls, because its TorchScript model needs
-    them to reach steady speed.
-- **Batch size:** `--cellpose-batch` defaults to 8. Our runs use 64, which helps little because
-  native 3D is limited by the network.
-- **Precision:** Cellpose runs in bfloat16 automatically on Ampere or newer GPUs.
+- **`--xy-size` and `--z-step`:** the pixel size and Z step in µm. Always give them; many files
+  don't store them correctly.
+- **`--channels`:** one number is a nuclear channel. Two are `<membrane> <nuclear>`, in that order.
+- **`--task`:** `nuclei` (default), `cells` or `both`. `cells` and `both` need two channels.
+- **`--modes`:**
+  - `2d` is the middle slice;
+  - `3d` is Cellpose's native 3D (InstanSeg has none);
+  - `3d-stitch` segments slice by slice and links the slices.
+- **`--save-masks`:** writes the label images, so you can check the segmentation is sensible
+  before trusting a time.
 
-`pixi run python benchmark.py --help` lists every option.
+`pixi run python benchmark.py --help` lists every option, including warm-up, repeats, batch size
+and GPU logging (`--log-gpu`).
 
-### Outputs
+### 4. Measure how cost scales with size
 
-Everything goes to `--outdir` (default `results/`):
-
-- `benchmark_<stamp>.csv`, one row per (model, mode). The row is written as soon as the case
-  finishes, so a crash loses only the case that was running.
-- `<stamp>_<model>_<mode>_<nuclei|cells>_labels.tif` with `--save-masks` (uint32 labels).
-- `<stamp>_<model>_<mode>_gpu.csv` with `--log-gpu`: raw NVML samples at 4 Hz.
-
-Key columns:
-
-| column | meaning |
-|---|---|
-| `median_s` | median wall-clock time per run, excluding model loading and file reading |
-| `net_s`, `masks_s`, `stitch_s`, `other_s` | where the time goes: network, mask building, Z stitching, and the rest (normalisation, conversion) |
-| `gpuh_per_teravoxel`, `gpuh_per_TB_raw` | `median_s` scaled to GPU-hours per 10¹² voxels (per channel) and per TB of uncompressed raw data (all channels) |
-| `model_load_s`, `read_s` | one-off costs per job, kept separate |
-| `peak_gpu_mem_mb`, `peak_host_mem_mb` | peak memory during the timed runs |
-| `gpu_util_mean`, `gpu_busy_s` | NVML utilisation (with `--log-gpu`); informational only |
-| `n_nuclei`, `n_cells` | object counts. A sanity check, not a quality measure |
-| `error` | the exception, if the case failed (e.g. CUDA out of memory). Other cases still run |
-
-## Measuring how cost scales with data size
-
-One image gives one time. To turn that into a cost per TB, run a ladder of sizes and fit a line.
-The ladder needs **one large volume** with a **nuclear and a membrane channel as two
-single-channel ZYX TIFFs** on the same voxel grid.
+One image gives one time. For a cost per TB, run crops of increasing size and fit a line. You need
+one large volume, with the nuclear and membrane channels as two single-channel ZYX TIFFs.
 
 ```bash
-# 1. Cut the crops: ZCYX OME-TIFF, channel 0 = nuclear, 1 = membrane, plus ladder.csv
-pixi run python make_ladder.py --nuclear nuclei.tif --membrane membrane.tif \
-    --xy-um 0.0632 --z-um 0.2289 --outdir ladder/ --dry-run   # list the crops first
+# a. Cut a ladder of crops (use --dry-run first to list them)
 pixi run python make_ladder.py --nuclear nuclei.tif --membrane membrane.tif \
     --xy-um 0.0632 --z-um 0.2289 --outdir ladder/
 
-# 2. Build the task list: one task per crop x configuration x model x mode
-./run_ladder.sh ladder/ results/ladder/           # prints the sbatch command
-./run_ladder.sh ladder/ results/ladder/ --loop    # or: run every task here, in turn
+# b. Build the task list and run it: as a SLURM array (prints the sbatch command), or here with --loop
+./run_ladder.sh ladder/ results/ladder/
+./run_ladder.sh ladder/ results/ladder/ --loop
 
-# 3. After the runs
+# c. Check progress, then collect and fit
 pixi run python ladder_tasks.py status results/ladder/
-pixi run python ladder_tasks.py collect results/ladder/   # -> ladder_results.csv
+pixi run python ladder_tasks.py collect results/ladder/
 pixi run python fit_scaling.py results/ladder/ladder_results.csv
 ```
 
-- **Default ladder:**
-  - XY ladder at Z = 120: 256², 512², 1024², the largest square, and the full XY;
-  - Z ladder at 1024²: 30, 60, 120, 240 and all slices;
-  - the full volume.
+- **The default ladder:** a range of XY sizes at fixed Z, a range of Z sizes at fixed XY, and the
+  full volume. Every case runs in its own process, so a crash or an out-of-memory kill loses only
+  that case.
+- **SLURM:** edit `run_ladder.slurm` (partition, GPU, memory, time) before submitting.
 
-  Sizes are clipped to the volume. `--size Z Y X` (repeatable) sets your own.
-- **Configurations:**
-  - `nuclei`: `--channels 0 --task nuclei`;
-  - `both`: `--channels 1 0 --task both`.
+### 5. Read the results
 
-  Every task runs `2d`, `3d-stitch` and, for Cellpose, native `3d`.
-- **Limits and repeats:**
-  - Native `3d` is skipped above 0.13 G voxels per crop (`NATIVE_3D_CAP` in `ladder_tasks.py`),
-    because its Z resampling makes large crops very slow and memory-hungry.
-  - Cases of 0.3 G voxels or more use 2 repeats and a 30-slice warm-up; smaller cases use 3
-    repeats.
-- **Failure tracking:**
-  - Each case runs in its own process and directory.
-  - A case killed for exceeding memory (exit 137) gets a failed row with its exit code.
-  - A case killed by a time limit shows as `started-no-result`.
-  - `collect` keeps failed and skipped cases in the results, so the largest size that ran is
-    known.
-- **SLURM:** edit `run_ladder.slurm` (partition, GPU type, memory, time) before submitting.
-  Large tasks can go in a second array with more memory and time; `run_ladder.sh` prints the
-  ranges.
-- **The fit:**
-  - `fit_scaling.py` fits `median_s = a + b × voxels` for each method on each ladder, and on all
-    crops together.
-  - It writes `scaling_fit.csv` with GPU-h per teravoxel and per TB raw, the intercept `a`, R²,
-    the log–log exponent (about 1 means linear) and the largest size that ran.
-  - It also writes one log–log plot per method.
-  - Per-job fixed cost = `model_load_s` + `a`; reading is reported separately as throughput.
+- **`benchmark_<stamp>.csv`**, one row per model and mode:
+  - `median_s`: wall-clock time per run, excluding model loading and file reading;
+  - `net_s`, `masks_s` and `stitch_s`: where that time goes;
+  - `gpuh_per_TB_raw`: the time scaled to GPU-hours per TB;
+  - `peak_gpu_mem_mb`: peak GPU memory;
+  - `error`: set if the case failed. Other cases still run.
+- **`scaling_fit.csv`**, one row per method and ladder:
+  - `gpuh_per_TB_raw` and `gpuh_per_teravoxel`: the slope of the fit, i.e. the cost per unit of
+    data;
+  - `fixed_cost_s`: the cost per job;
+  - `r2`;
+  - `loglog_exponent`: about 1 means time grows linearly with size;
+  - the largest size that ran.
 
-## Reading the results
+  There is also one log–log plot per method.
 
-- **A GPU-hour here is wall-clock time with the GPU allocated,** whether or not the GPU is busy.
-  This is what an allocation costs. NVML utilisation is shown for interest, but it overstates how
-  fully the GPU is used: it counts the fraction of time *any* kernel runs.
-- **Native Cellpose 3D is limited by the network** (98% of its time on the test image). It also
-  resamples Z to make voxels isotropic, so its cost grows with anisotropy (z-step / xy-size), not
-  just with voxels acquired.
-- **In `3d-stitch`, mask building is a large share of Cellpose's time,** and stitching runs on
-  the CPU. For small XY, time follows the number of slices more than the number of voxels.
-- **InstanSeg rescales to its training resolution.** On finely sampled data it processes far fewer
-  pixels than were acquired, which is part of why it is fast. At 0.063 µm/px its
-  `single_channel_nuclei` model found no nuclei, while the two-channel model worked. Check the
-  masks (`--save-masks`) before trusting a time.
-- **Object counts aren't a quality measure.** Native 3D can produce many small artefact objects.
-  Compare against ground truth instead.
-- Times vary by a few percent between nodes and runs. Use medians, and repeat the baseline on
-  your own hardware before comparing.
+## Things to know
+
+- **A GPU-hour means wall-clock time with the GPU allocated,** whether or not the GPU is busy,
+  because that is what an allocation costs.
+- **Native Cellpose 3D gets more expensive with anisotropy.** It resamples Z to make voxels
+  isotropic, so its cost grows with z-step / xy-size, not just with voxels.
+- **InstanSeg rescales images to its training resolution.** On finely sampled data it processes
+  far fewer pixels than were acquired. At 0.063 µm/px its single-channel nuclei model found nothing,
+  though the two-channel model worked. Check the masks.
+- **Object counts aren't a quality measure.** Native 3D can produce many small artefacts.
+- **Times vary by a few percent between runs and nodes.** Use medians, and compare on the same
+  hardware.
 
 ## Data
 
-- **`test_data/18.06.10_Experiment.lif_7.ome.tiff`** (bundled): ZCYX 60 × 3 × 512 × 512, uint8,
-  0.1924 µm/px.
-  - It's an ImageJ hyperstack, despite the name.
-  - Channel 0 is nuclear and channel 2 is membrane, so use `--channels 2 0` for two-channel
-    runs.
-  - The Z step isn't stored; our baseline uses `--z-step 1`.
-- **Scaling ladder: BioImage Archive [S-BIAD1026](https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1026)**
-  (GoNuclear, Arabidopsis ovules, confocal, CC0).
-  - Volume `3-I/420` in `Figure_4_Cell_nuclei_linking_Analysis.zip` has `420_n_stain_TO-PRO-3.tif`
-    (nuclear) and `420_cellwall.tif` (membrane), each 397 × 1761 × 2664 uint16.
-  - Voxel size: 0.0632 µm XY, 0.2289 µm Z.
-  - Download from
-    `https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/026/S-BIAD1026/Files/Nuclei_training_segmentation/`.
-  - `inspect_tiff.py` prints the shape, dtype and pixel size of downloaded files.
+- **Bundled test image** `test_data/18.06.10_Experiment.lif_7.ome.tiff`: 60 × 3 × 512 × 512,
+  uint8, 0.1924 µm/px. Channel 0 is nuclear and channel 2 is membrane, so use `--channels 2 0`. The
+  Z step isn't stored; we use `--z-step 1`.
+- **Scaling ladder:** volume `3-I/420` of BioImage Archive
+  [S-BIAD1026](https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1026) (GoNuclear,
+  Arabidopsis ovules, CC0).
+  - It is in `Figure_4_Cell_nuclei_linking_Analysis.zip`, which has `420_n_stain_TO-PRO-3.tif`
+    (nuclear) and `420_cellwall.tif` (membrane).
+  - Each is 397 × 1761 × 2664, uint16, at 0.0632 µm XY and 0.2289 µm Z.
+  - `inspect_tiff.py` prints the shape and pixel size of any TIFF.
 
-## Repository layout
+## Files
 
 | file | purpose |
 |---|---|
 | `benchmark.py` | times the models on one image |
-| `make_ladder.py` | cuts the crop ladder from a two-channel volume |
-| `ladder_tasks.py`, `run_ladder.sh`, `run_ladder.slurm` | build, run and track one task per case; collect results |
-| `fit_scaling.py` | fits time against size; writes `scaling_fit.csv` and plots |
-| `inspect_tiff.py` | prints the shape, dtype, pixel size and value range of TIFF files |
-| `CLAUDE.md`, `gpu_benchmark_change_brief.md` | detailed design notes, results so far, and the decision log |
-
-There are no automated tests. `pixi run python -m py_compile <file>` is the minimal check.
+| `make_ladder.py` | cuts the crop ladder |
+| `ladder_tasks.py`, `run_ladder.sh`, `run_ladder.slurm` | runs one task per crop, model and mode; collects results |
+| `fit_scaling.py` | fits time against size |
+| `inspect_tiff.py` | describes TIFF files |
+| `CLAUDE.md`, `gpu_benchmark_change_brief.md` | design notes, results so far, decision log |
 
 ## Licence and citation
 
-This code is released under the GNU GPL v3 (see `LICENSE`). If you use it, please also cite the
-tools and data it relies on:
+GNU GPL v3 (see `LICENSE`). If you use this, please also cite:
 
-- Cellpose: Stringer et al., *Nature Methods* (2021), and the Cellpose-SAM (cpsam) paper for v4.
+- Cellpose: Stringer et al., *Nature Methods* (2021), and the Cellpose-SAM paper for v4.
 - InstanSeg: Goldsborough et al., *InstanSeg: an embedding-based instance segmentation algorithm
   optimized for accurate, efficient and portable cell segmentation* (2024).
-- The S-BIAD1026 dataset (GoNuclear): Vijayan et al., *Development* (2024).
+- S-BIAD1026 (GoNuclear): Vijayan et al., *Development* (2024).
