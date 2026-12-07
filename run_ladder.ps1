@@ -24,7 +24,8 @@ $py = @("run", "--no-install", "-e", "gpu-benchmark", "python")
 $tsv = Join-Path $OutDir "tasks.tsv"
 if (-not (Test-Path $tsv)) {
     $listArgs = @("ladder_tasks.py", "list", $LadderDir, $OutDir)
-    if ($Extra) { $listArgs += @("--extra", $Extra) }
+    # --extra=VALUE (with '='): VALUE starts with '--', which argparse would otherwise read as an option.
+    if ($Extra) { $listArgs += "--extra=$Extra" }
     pixi @py @listArgs
     if ($LASTEXITCODE -ne 0) { throw "ladder_tasks.py list failed" }
 }

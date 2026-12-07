@@ -169,6 +169,7 @@ pixi run python fit_scaling.py results/ladder/ladder_results.csv
 | `make_ladder.py` | cuts the crop ladder |
 | `ladder_tasks.py`, `run_ladder.sh`, `run_ladder.slurm` | runs one task per crop, model and mode; collects results |
 | `fit_scaling.py` | fits time against size |
+| `run_ladder_cpu.slurm` | the same ladder tasks on CPU-only nodes, for a GPU vs CPU comparison |
 | `run_ladder.ps1` | runs a ladder on a Windows machine, one task at a time |
 | `plot_results.py` | draws the summary figures in `docs/` from a ladder run |
 | `compare_runs.py` | compares two ladder runs, e.g. two GPUs |
