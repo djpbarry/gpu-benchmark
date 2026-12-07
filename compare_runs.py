@@ -123,7 +123,8 @@ def plot(summary: list[dict], path: str, ga: str, gb: str, config: str | None) -
     ax.tick_params(axis="x", colors=INK2)
     ax.xaxis.label.set_color(INK2)
     fig.text(0.02, 0.97, f"Speed-up: {ga} vs {gb}", ha="left", va="top", fontsize=13, color=INK, weight="bold")
-    fig.text(0.02, 0.9, "ratio of total wall time over the matched crops; one dataset",
+    what = {"both": "nuclei and cells", "nuclei": "nuclei only"}.get(config, config or "all configs")
+    fig.text(0.02, 0.9, f"ratio of total wall time over the matched crops · one dataset · {what}",
              ha="left", va="top", fontsize=9.5, color=INK2)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150)

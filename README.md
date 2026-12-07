@@ -31,6 +31,21 @@ times into **GPU-hours per terabyte of raw data**.
 - GPU memory was never the limit (at most 8 GB), but host memory was. Cellpose 2D + stitch used
   93 GB of RAM for the 7.5 GB full volume.
 
+### A100 vs a desktop GPU
+
+The same ladder on a workstation with an NVIDIA GeForce RTX 4070 (12 GB, Windows, 128 GB RAM):
+
+![Speed-up of the A100 over the RTX 4070](docs/speedup_a100_vs_rtx4070.png)
+
+- Per GPU, the A100 was about 2–2.6× faster for Cellpose, whose time is mostly network inference.
+- For InstanSeg it was only about 1.2–1.4× faster. InstanSeg's network is small, so per-slice
+  overhead and CPU stitching dominate, and the workstation's CPU was slightly faster at stitching.
+- The bigger practical gain from an HPC is running many GPUs at once: the whole ladder took about
+  17 hours on the workstation, while the HPC ran its 90 tasks in parallel across 12 nodes.
+- On Windows, set *CUDA – Sysmem Fallback Policy* to *Prefer No Sysmem Fallback* for the
+  environment's `python.exe` (NVIDIA Control Panel). Otherwise a full 12 GB card silently spills
+  into system RAM and runs many times slower instead of reporting out-of-memory.
+
 ## Tutorial
 
 ### 1. Install
