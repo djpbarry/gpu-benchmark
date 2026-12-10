@@ -1,0 +1,72 @@
+#!/bin/bash
+# CPU-only Grid Engine array job for Eddie, ported from run_ladder_cpu.slurm: the same ladder tasks
+# run on the CPU, to measure what the GPU is actually worth. For a compute bid this is the stronger
+# number -- a GPU-hours-per-TB figure alone does not show a GPU is *needed*; the ratio does.
+#
+# Build a SEPARATE task list with the CPU arguments first (later arguments win, so these override
+# each task's own --warmup/--repeats):
+#   EXTRA="--device cpu --warmup 0 --repeats 1" ./run_ladder.sh LADDER_DIR results/ladder_420_cpu/
+#
+# Then submit, leaving out the cases upstream estimates at 14-23 h per run on a CPU
+# (native 3d on the 1024^2 crops, and Cellpose 3d-stitch on the full volume):
+#
+#   qsub -t 1-52,54-55,57-58,60-61,63-64,66-67,69-74 -l h_rt=12:00:00 -l h_rss=2G \
+#        eddie/run_ladder_cpu.sge results/ladder_420_cpu/tasks.tsv
+#   qsub -t 75-86,88,90 -l h_rt=24:00:00 -l h_rss=5G \
+#        eddie/run_ladder_cpu.sge results/ladder_420_cpu/tasks.tsv
+#
+# Every option goes BEFORE the script name; Eddie ignores options placed after it.
+#
+# MEMORY: -l h_rss is PER SLOT and must be <= 24G (see run_ladder.sge). 32 slots x 2G = 64G and
+# 32 x 5G = 160G. No -q, so these land on standard compute nodes, where there is far more big-memory
+# capacity than on the GPU nodes.
+#
+# RUNTIME: the default is 48 h. Jobs over 48 h only run on a few nodes, so stay under it.
+#
+# CORES: 32, matching upstream's --cpus-per-task=32. These tasks are threaded, not MPI, so all
+# slots must be on one node -- which is what the sharedmem parallel environment gives.
+
+# PREREQUISITE: run "mkdir -p logs" in the submit directory BEFORE the first qsub. Grid Engine
+# opens the -o path when the job starts, so if logs/ does not exist the job fails before it can
+# reach the mkdir in the script body.
+
+#$ -N cpu-ladder
+#$ -cwd
+#$ -j y
+#$ -o logs/
+#$ -pe sharedmem 32
+#$ -l h_rss=2G
+#$ -l h_rt=12:00:00
+
+set -euo pipefail
+TASKS=${1:?usage: qsub -t ... [options BEFORE the script] eddie/run_ladder_cpu.sge OUTDIR/tasks.tsv}
+mkdir -p logs
+
+# No module loads needed: the torch wheels are self-contained. (If you add one, source
+# /etc/profile.d/modules.sh first or the batch job will fail.)
+
+SCRATCH=${SCRATCH:-/exports/eddie/scratch/$USER}
+export PIXI_CACHE_DIR=${PIXI_CACHE_DIR:-$SCRATCH/.cache/pixi}
+export RATTLER_CACHE_DIR=${RATTLER_CACHE_DIR:-$SCRATCH/.cache/rattler}
+export UV_CACHE_DIR=${UV_CACHE_DIR:-$SCRATCH/.cache/uv}
+# MODEL WEIGHTS MUST NOT LIVE ON SCRATCH. Scratch is purged monthly, and the compute nodes that
+# need these weights have no internet to re-fetch them - so a purge would make jobs fail with a
+# download error rather than an obvious "your cache was deleted". Package caches above are fine on
+# scratch because any node can rebuild them. Point BENCH_WEIGHTS at persistent group space.
+BENCH_WEIGHTS=${BENCH_WEIGHTS:?set BENCH_WEIGHTS to a NON-purged path, e.g. /gpfs/igmmfs01/eddie/<space>/model_weights}
+export TORCH_HOME=${TORCH_HOME:-$BENCH_WEIGHTS/torch}
+export CELLPOSE_LOCAL_MODELS_PATH=${CELLPOSE_LOCAL_MODELS_PATH:-$BENCH_WEIGHTS/cellpose}
+export INSTANSEG_BIOIMAGEIO_PATH=${INSTANSEG_BIOIMAGEIO_PATH:-$BENCH_WEIGHTS/instanseg}
+
+# PyTorch otherwise sizes its thread pool from the node's total cores, not our allocation, which
+# would both oversubscribe the node and make the timings meaningless.
+export OMP_NUM_THREADS=${NSLOTS:-1}
+export MKL_NUM_THREADS=$OMP_NUM_THREADS
+
+echo "host=$(hostname) job=$JOB_ID task=$SGE_TASK_ID slots=${NSLOTS:-?}"
+echo "rss limit (kB): $(ulimit -m)"
+# --no-install: the environment is already installed, so skip pixi's validation pass. With 90
+# array tasks that check would otherwise hit the group space (GPFS) 90 times for nothing, and
+# pixi warns that its repodata cache on a network filesystem gets redirected per run.
+# Full path to pixi because a batch job does not reliably source ~/.bashrc.
+"$HOME"/.pixi/bin/pixi run --no-install python ladder_tasks.py run "$TASKS" "$SGE_TASK_ID"
