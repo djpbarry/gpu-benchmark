@@ -14,10 +14,11 @@ times into **GPU-hours per terabyte of raw data**.
 
 ## Example results
 
-> **These are results for one dataset on one GPU:** an NVIDIA A100-SXM4-80GB, segmenting nuclei
-> and cells in volume 420 of [S-BIAD1026](https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1026)
-> (two channels, uint16, 0.063 µm XY, 0.229 µm Z). Costs will differ on other GPUs, pixel sizes and
-> image content, so measure your own (step 4 below). Accuracy has not been compared yet.
+> **These are results for one dataset:** segmenting nuclei and cells in volume 420 of
+> [S-BIAD1026](https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1026) (two channels,
+> uint16, 0.063 µm XY, 0.229 µm Z). The main run is on an NVIDIA A100-SXM4-80GB; four GPUs are
+> compared further down. Costs will differ with pixel size and image content, so measure your own
+> (step 4 below). Accuracy has not been compared yet.
 
 ![GPU-hours per TB for each method](docs/cost_per_tb.png)
 
@@ -45,6 +46,20 @@ The same ladder on a workstation with an NVIDIA GeForce RTX 4070 (12 GB, Windows
 - On Windows, set *CUDA – Sysmem Fallback Policy* to *Prefer No Sysmem Fallback* for the
   environment's `python.exe` (NVIDIA Control Panel). Otherwise a full 12 GB card silently spills
   into system RAM and runs many times slower instead of reporting out-of-memory.
+
+### Four GPUs
+
+The same ladder on an NVIDIA H200 NVL (University of Edinburgh's Eddie cluster) and an RTX 5000
+Ada workstation, alongside the A100 and RTX 4070. The two new runs are in
+[`baselines/`](baselines/README.md).
+
+![GPU-hours per TB on four GPUs](docs/cost_per_tb_four_systems.png)
+
+- **Cellpose's cost follows the GPU:** the H200 needed 35–37% fewer GPU-hours than the A100,
+  and the workstation cards about 1.9–2.6× more.
+- **InstanSeg's barely changes (4.6–7.2 GPU-h/TB),** because most of its time is CPU stitching,
+  which a faster GPU doesn't speed up. For stitch-bound methods, a better GPU helps far less than
+  its specifications suggest.
 
 ## Tutorial
 
@@ -116,6 +131,18 @@ pixi run python fit_scaling.py results/ladder/ladder_results.csv
   full volume. Every case runs in its own process, so a crash or an out-of-memory kill loses only
   that case.
 - **SLURM:** edit `run_ladder.slurm` (partition, GPU, memory, time) before submitting.
+- **Grid Engine:** use the scripts in `eddie/`, and read
+  [`eddie/EDDIE_RUNBOOK.md`](eddie/EDDIE_RUNBOOK.md) first. It is written for Edinburgh's Eddie,
+  but its scheduler rules (memory per slot, option order, requesting the GPU queue) apply to any
+  Grid Engine site.
+- **CPU comparison:** build a separate task list with
+  `EXTRA="--device cpu --warmup 0 --repeats 1"` and submit it with `run_ladder_cpu.slurm` (or
+  `eddie/run_ladder_cpu.sge`). The header of the script lists which tasks are too slow on CPU.
+- **Re-running a task adds a second result row** for that case, which `collect` keeps and the fit
+  then counts twice. If you retry tasks, delete the older `benchmark_*.csv` in each re-run case
+  directory before collecting (`run_ladder.ps1` skips finished tasks, so it avoids this).
+- **Keeping a run:** `results/` is not tracked by git. Copy a finished run's `ladder_results.csv`
+  and `scaling_fit.csv` into `baselines/<machine>/` with a README describing the machine.
 
 ### 5. Read the results
 
@@ -146,7 +173,8 @@ pixi run python fit_scaling.py results/ladder/ladder_results.csv
   though the two-channel model worked. Check the masks.
 - **Object counts aren't a quality measure.** Native 3D can produce many small artefacts.
 - **Times vary by a few percent between runs and nodes.** Use medians, and compare on the same
-  hardware.
+  hardware. On shared nodes, the CPU-side stages (stitching) are the most affected.
+- **3D object counts can differ by one or two between GPUs;** 2D counts match exactly.
 
 ## Data
 
@@ -171,8 +199,11 @@ pixi run python fit_scaling.py results/ladder/ladder_results.csv
 | `fit_scaling.py` | fits time against size |
 | `run_ladder_cpu.slurm` | the same ladder tasks on CPU-only nodes, for a GPU vs CPU comparison |
 | `run_ladder.ps1` | runs a ladder on a Windows machine, one task at a time |
-| `plot_results.py` | draws the summary figures in `docs/` from a ladder run |
-| `compare_runs.py` | compares two ladder runs, e.g. two GPUs |
+| `eddie/` | Grid Engine versions of the ladder jobs (GPU and CPU), probe scripts and a runbook |
+| `plot_results.py` | draws `docs/cost_per_tb.png` and `docs/scaling.png` from a ladder run |
+| `compare_runs.py` | compares two ladder runs, e.g. two GPUs (`--plot` draws a speed-up figure) |
+| `plot_four_systems.py` | draws `docs/cost_per_tb_four_systems.png` from `baselines/` and the published A100 and RTX 4070 fits |
+| `baselines/` | finished ladder runs from other machines, one folder each |
 | `inspect_tiff.py` | describes TIFF files |
 | `CLAUDE.md`, `gpu_benchmark_change_brief.md` | design notes, results so far, decision log |
 
