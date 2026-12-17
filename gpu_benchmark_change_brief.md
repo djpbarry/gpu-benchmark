@@ -551,3 +551,17 @@ Check licence, file format and bit depth for each before writing loaders. Items 
       - **A change from decision 4:** `read_s` grows with the file, so it isn't added to
         the fixed cost. `fixed_cost_s` = `model_load_s` + `a`, and reading is reported
         separately as throughput (`read_gb_per_s`).
+16. **Known issue, documented and not fixed (Dave, 2026-12-17): re-run tasks are counted
+    twice.**
+    - `benchmark.py` writes a new `benchmark_<stamp>.csv` on every run. `ladder_tasks.py
+      collect` reads every one in a case directory, so a retried task gives two rows for one
+      case, and `fit_scaling.py` double-weights it without warning.
+    - This was found on the Eddie H200 run (`eddie/EDDIE_RUNBOOK.md`, "Re-running a task
+      duplicates its result rows"), where a test run of tasks 1–4 was followed by the full
+      array.
+    - **Workaround:** before `collect`, check with `find OUTDIR/cases -name 'benchmark_*.csv'
+      | sed 's|/[^/]*$||' | sort | uniq -c | awk '$1>1'`, and keep only the newest CSV in each
+      listed directory. `run_ladder.ps1` avoids the problem by skipping finished tasks.
+    - **Possible fix, if needed later:** in `collect`, keep only the newest CSV per case
+      directory and warn when there's more than one. Documented in `CLAUDE.md` and
+      `README.md`.
