@@ -1,2 +1,8 @@
 # SCM syntax highlighting & preventing 3-way merges
 pixi.lock merge=binary linguist-language=YAML linguist-generated=true -diff
+
+# Scripts that run on Linux clusters must keep LF endings: a CRLF shebang
+# ("#!/bin/bash\r") fails with "bad interpreter" after a Windows checkout.
+*.sh text eol=lf
+*.sge text eol=lf
+*.slurm text eol=lf

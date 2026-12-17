@@ -1,0 +1,79 @@
+#!/bin/bash
+# Five-minute probe that runs ON a GPU node, to settle the one question the wiki does not answer:
+# the NVIDIA DRIVER VERSION. Installs nothing and needs no Python environment.
+#
+# Submit once per GPU type (h_rt under 60 min puts these in Eddie's fast-scheduling band):
+#   qsub -l a100=true eddie/probe_gpu_node.sge
+#   qsub -l l40s=true eddie/probe_gpu_node.sge
+#   qsub -l h200=true eddie/probe_gpu_node.sge
+# Then read logs/gpu-probe.o<JOBID>. Options must come BEFORE the script name.
+#
+# WHY: the committed pixi.lock resolves linux-64 torch 2.15.0 against the CUDA 13 runtime
+# (nvidia-cudnn-cu13, nvidia-cublas 13.4.1.3). CUDA 13 needs a recent driver. Eddie's A100 (sm_80),
+# L40S (sm_89) and H200 (sm_90) are all Turing-or-later, so the GPUs themselves are fine -- the
+# driver is the only open question. If it is too old, pin the Linux torch in pixi.toml to an older
+# CUDA build, as the Windows target already does, rather than fighting the lock file.
+
+# PREREQUISITE: run "mkdir -p logs" in the submit directory BEFORE the first qsub. Grid Engine
+# opens the -o path when the job starts, so if logs/ does not exist the job fails before it can
+# reach the mkdir in the script body.
+
+#$ -N gpu-probe
+#$ -cwd
+#$ -j y
+#$ -o logs/
+#$ -q gpu
+#$ -l gpu=1
+#$ -l h_rt=00:05:00
+#$ -l h_rss=8G
+
+mkdir -p logs
+echo "host: $(hostname)   job: $JOB_ID   slots: ${NSLOTS:-1}"
+echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-<UNSET - no GPU allocated!>}"
+echo "rss limit (kB): $(ulimit -m)"
+echo
+echo "=== THE KEY LINE: driver version and GPU model ==="
+nvidia-smi --query-gpu=name,driver_version,memory.total,compute_cap --format=csv
+echo
+echo "=== MIG mode (if enabled, --log-gpu cannot read utilisation) ==="
+nvidia-smi --query-gpu=mig.mode.current --format=csv
+echo
+echo "=== host RAM and cores on this node ==="
+free -g | head -2
+nproc
+echo
+echo "=== CUDA module available on a GPU node? ==="
+. /etc/profile.d/modules.sh
+module load cuda 2>&1 && echo "loaded: ${CUDA_HOME:-?}" && (nvcc --version 2>&1 | tail -2)
+echo
+echo "=== can a compute node reach the internet? (expected: no) ==="
+# /usr/bin/curl explicitly: Anaconda 5.3.1 is first on the default PATH and its curl is an SL7
+# build that dies with "libssl.so.1.0.0" - which would look like a network failure, not a PATH one.
+/usr/bin/curl -sS -o /dev/null -w 'pypi.org: %{http_code}\n' --max-time 15 https://pypi.org/simple/ 2>&1 \
+  || echo "no direct internet - model weights must be pre-cached from a login node"
+echo
+echo "=== is the group space visible and writable FROM A COMPUTE NODE? ==="
+# Decides whether jobs can write results straight to the group space, or whether each run needs a
+# separate -q staging job afterwards. Set GROUPSPACE to one of your own Imaging spaces, e.g.
+#   qsub -v GROUPSPACE=/gpfs/igmmfs01/eddie/Imaging-Analysis -l a100=true eddie/probe_gpu_node.sge
+if [ -n "${GROUPSPACE:-}" ]; then
+    echo "testing: $GROUPSPACE"
+    if [ -d "$GROUPSPACE" ]; then
+        echo "  visible: yes"
+        probe="$GROUPSPACE/.write_probe_$JOB_ID"
+        if echo ok > "$probe" 2>/dev/null; then
+            echo "  writable: yes"
+            rm -f "$probe"
+        else
+            echo "  writable: NO - results need a separate -q staging job"
+        fi
+        df -h "$GROUPSPACE" 2>&1 | tail -1
+    else
+        echo "  visible: NO - not mounted on this compute node"
+    fi
+else
+    echo "GROUPSPACE not set; rerun with -v GROUPSPACE=/gpfs/igmmfs01/eddie/<space>"
+fi
+echo
+echo "=== full nvidia-smi ==="
+nvidia-smi

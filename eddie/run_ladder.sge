@@ -1,0 +1,61 @@
+#!/bin/bash
+#$ -N ladder
+#$ -cwd
+#$ -j y
+#$ -o logs/
+#$ -q gpu
+#$ -l gpu=1
+#$ -l h200=true
+#$ -pe sharedmem 8
+#
+# Grid Engine array job: one task per ladder case.
+#
+# PREREQUISITE: run "mkdir -p logs" before submitting. Grid Engine opens the output
+# path as the job starts, so a mkdir inside the script runs too late.
+#
+# Submit from the repo directory, in two bands (ladder_tasks.py list prints the split):
+#   qsub -t 1-74  -tc 6 -l h_rt=00:59:00 -l h_rss=8G  run_ladder.sge results/ladder_420/tasks.tsv
+#   qsub -t 75-90 -tc 4 -l h_rt=08:00:00 -l h_rss=20G run_ladder.sge results/ladder_420/tasks.tsv
+#
+# Options on the qsub command line override the #$ directives above, which is how one
+# script serves two memory and time profiles.
+#
+# ***** h_rss IS PER SLOT, AND MUST BE <= 24G, ALWAYS. *****
+# 8 slots x 8G = 64 GB; 8 slots x 20G = 160 GB (the full volume peaks near 93 GB RSS).
+# Per John Ireland (Head of HPC, IGC): h_rss must be <=24G to run on all the new nodes.
+# To get more total memory, ask for MORE SLOTS, never more per slot.
+#
+# -l h200=true pins the GPU type. Without it, "-l gpu=1" can land on an A100, an L40S
+# or an H200, and a ladder would silently mix three different cards.
+
+TASKS=${1:?usage: qsub -t A-B run_ladder.sge TASKS.tsv}
+
+# Model weights live in persistent group space, NOT scratch: scratch is purged monthly and
+# compute nodes have no internet to re-fetch them. Package caches go on scratch, where a
+# purge is harmless because any node can rebuild them.
+WEIGHTS=/gpfs/igmmfs01/eddie/Imaging-Analysis/model_weights
+export CELLPOSE_LOCAL_MODELS_PATH=$WEIGHTS/cellpose
+export INSTANSEG_BIOIMAGEIO_PATH=$WEIGHTS/instanseg
+export TORCH_HOME=$WEIGHTS/torch
+export PIXI_CACHE_DIR=/exports/eddie/scratch/$USER/.cache/pixi
+export RATTLER_CACHE_DIR=/exports/eddie/scratch/$USER/.cache/rattler
+export UV_CACHE_DIR=/exports/eddie/scratch/$USER/.cache/uv
+
+# Size the thread pools from the slots we own, not the node's core count.
+export OMP_NUM_THREADS=${NSLOTS:-1}
+export MKL_NUM_THREADS=$OMP_NUM_THREADS
+export OPENBLAS_NUM_THREADS=$OMP_NUM_THREADS
+
+echo "task=$SGE_TASK_ID host=$(hostname) gpus=${CUDA_VISIBLE_DEVICES:-NONE} slots=${NSLOTS:-?}"
+
+# Without this guard a missing GPU allocation would fall back to CPU and record CPU
+# timings as GPU results - far worse than failing.
+if [ -z "${CUDA_VISIBLE_DEVICES:-}" ]; then
+  echo "NO GPU ALLOCATED - aborting rather than silently timing the CPU"
+  exit 2
+fi
+
+# Full path to pixi: a batch job does not reliably source ~/.bashrc.
+# --no-install: the environment is installed once on a login node, so skip pixi's
+# validation pass rather than hitting GPFS for it 90 times.
+"$HOME"/.pixi/bin/pixi run --no-install python ladder_tasks.py run "$TASKS" "$SGE_TASK_ID"

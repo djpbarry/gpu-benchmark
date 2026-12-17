@@ -1,0 +1,31 @@
+model,mode,task,channels_segmented,ladder,n_points,distinct_sizes,voxels_min,voxels_max,a_s,b_s_per_voxel,gpuh_per_teravoxel,gpuh_per_TB_raw,r2,loglog_exponent,largest_ok_voxels,largest_ok_shape,smallest_failed_voxels,smallest_failed_shape,smallest_failed_status,smallest_failed_error,model_load_s_median,fixed_cost_s,read_gb_per_s,peak_gpu_mem_mb_max,peak_host_mem_mb_max,bytes_per_voxel_all_channels,excluded,note
+cellpose,2d,both,2,xy,5,5,65536,4.6913e+06,0.247878,1.77675e-06,493.54,123.385,0.999489,0.71614,4.6913e+06,1x1761x2664,,,,,2.258,2.50588,0.813979,7902.3,9290.1,4,,
+cellpose,2d,both,2,z,5,1,1.04858e+06,1.04858e+06,,,,,,,1.04858e+06,1x1024x1024,,,,,2.258,,0.813979,7902.3,9290.1,4,,"fewer than 2 distinct sizes: no fit (2d processes one plane, so the Z ladder has one size)"
+cellpose,2d,both,2,all,10,5,65536,4.6913e+06,0.137169,1.78871e-06,496.864,124.216,0.998673,0.730408,4.6913e+06,1x1761x2664,,,,,2.258,2.39517,0.813979,7902.3,9290.1,4,,
+cellpose,2d,nuclei,1,xy,5,5,65536,4.6913e+06,0.11238,7.68584e-07,213.496,53.3739,0.999289,0.724176,4.6913e+06,1x1761x2664,,,,,2.202,2.31438,1.00517,7894.3,9142.3,4,,
+cellpose,2d,nuclei,1,z,5,1,1.04858e+06,1.04858e+06,,,,,,,1.04858e+06,1x1024x1024,,,,,2.202,,1.00517,7894.3,9142.3,4,,"fewer than 2 distinct sizes: no fit (2d processes one plane, so the Z ladder has one size)"
+cellpose,2d,nuclei,1,all,10,5,65536,4.6913e+06,0.0875501,7.70515e-07,214.032,53.508,0.999152,0.737418,4.6913e+06,1x1761x2664,,,,,2.202,2.28955,1.00517,7894.3,9142.3,4,,
+cellpose,3d,both,2,xy,3,3,7.86432e+06,1.25829e+08,111.711,1.65453e-05,4595.92,1148.98,0.999876,0.810201,1.25829e+08,120x1024x1024,3.72135e+08,120x1761x1761,skipped,"skipped: native 3d above cap of 130,000,000 voxels per crop",2.337,114.048,0.71603,7902.3,20039.7,4,skipped: 5,
+cellpose,3d,both,2,z,3,3,3.14573e+07,1.25829e+08,1.14835,1.67354e-05,4648.73,1162.18,0.928839,0.827389,1.25829e+08,120x1024x1024,2.51658e+08,240x1024x1024,skipped,"skipped: native 3d above cap of 130,000,000 voxels per crop",2.337,3.48535,0.71603,7902.3,20039.7,4,skipped: 5,
+cellpose,3d,both,2,all,5,4,7.86432e+06,1.25829e+08,86.3179,1.59274e-05,4424.29,1106.07,0.951633,0.756049,1.25829e+08,120x1024x1024,2.51658e+08,240x1024x1024,skipped,"skipped: native 3d above cap of 130,000,000 voxels per crop",2.337,88.6549,0.71603,7902.3,20039.7,4,skipped: 5,
+cellpose,3d,nuclei,1,xy,3,3,7.86432e+06,1.25829e+08,61.5678,7.77034e-06,2158.43,539.607,0.999614,0.795273,1.25829e+08,120x1024x1024,3.72135e+08,120x1761x1761,skipped,"skipped: native 3d above cap of 130,000,000 voxels per crop",2.871,64.4388,0.876155,7894.3,17312,4,skipped: 5,
+cellpose,3d,nuclei,1,z,3,3,3.14573e+07,1.25829e+08,11.3258,7.85564e-06,2182.12,545.531,0.935608,0.818914,1.25829e+08,120x1024x1024,2.51658e+08,240x1024x1024,skipped,"skipped: native 3d above cap of 130,000,000 voxels per crop",2.871,14.1968,0.876155,7894.3,17312,4,skipped: 5,
+cellpose,3d,nuclei,1,all,5,4,7.86432e+06,1.25829e+08,49.8011,7.49665e-06,2082.4,520.6,0.956001,0.744233,1.25829e+08,120x1024x1024,2.51658e+08,240x1024x1024,skipped,"skipped: native 3d above cap of 130,000,000 voxels per crop",2.871,52.6721,0.876155,7894.3,17312,4,skipped: 5,
+cellpose,3d-stitch,both,2,xy,5,5,7.86432e+06,5.62956e+08,23.3946,1.82143e-06,505.952,126.488,0.998203,0.754809,5.62956e+08,120x1761x2664,,,,,2.67,26.0646,0.216168,7902.3,92802.2,4,,
+cellpose,3d-stitch,both,2,z,5,5,3.14573e+07,4.16285e+08,5.09196,1.75221e-06,486.725,121.681,0.999829,0.985324,4.16285e+08,397x1024x1024,,,,,2.67,7.76196,0.216168,7902.3,92802.2,4,,
+cellpose,3d-stitch,both,2,all,10,9,7.86432e+06,1.86245e+09,29.4295,1.71418e-06,476.161,119.04,0.999112,0.839544,1.86245e+09,397x1761x2664,,,,,2.67,32.0995,0.216168,7902.3,92802.2,4,,
+cellpose,3d-stitch,nuclei,1,xy,5,5,7.86432e+06,5.62956e+08,14.469,8.02442e-07,222.901,55.7251,0.997323,0.746092,5.62956e+08,120x1761x2664,,,,,2.6195,17.0885,0.900616,7894.3,78554.1,4,,
+cellpose,3d-stitch,nuclei,1,z,5,5,3.14573e+07,4.16285e+08,3.31046,8.04301e-07,223.417,55.8542,0.998448,0.997888,4.16285e+08,397x1024x1024,,,,,2.6195,5.92996,0.900616,7894.3,78554.1,4,,
+cellpose,3d-stitch,nuclei,1,all,10,9,7.86432e+06,1.86245e+09,11.8099,7.89659e-07,219.35,54.8375,0.999505,0.837685,1.86245e+09,397x1761x2664,,,,,2.6195,14.4294,0.900616,7894.3,78554.1,4,,
+instanseg,2d,both,2,xy,5,5,65536,4.6913e+06,0.0375529,2.09556e-08,5.821,1.45525,0.913816,0.236912,4.6913e+06,1x1761x2664,,,,,0.599,0.636553,0.825386,66.7,8984,4,,
+instanseg,2d,both,2,z,5,1,1.04858e+06,1.04858e+06,,,,,,,1.04858e+06,1x1024x1024,,,,,0.599,,0.825386,66.7,8984,4,,"fewer than 2 distinct sizes: no fit (2d processes one plane, so the Z ladder has one size)"
+instanseg,2d,both,2,all,10,5,65536,4.6913e+06,0.041445,1.77492e-08,4.93034,1.23259,0.876733,0.240376,4.6913e+06,1x1761x2664,,,,,0.599,0.640445,0.825386,66.7,8984,4,,
+instanseg,2d,nuclei,,xy,0,,,,,,,,,,,,,,,,,,,,,,instanseg nuclei (decision 15): 10,
+instanseg,2d,nuclei,,z,0,,,,,,,,,,,,,,,,,,,,,,instanseg nuclei (decision 15): 10,
+instanseg,2d,nuclei,,all,0,,,,,,,,,,,,,,,,,,,,,,instanseg nuclei (decision 15): 10,
+instanseg,3d-stitch,both,2,xy,5,5,7.86432e+06,5.62956e+08,4.54003,9.61924e-08,26.7201,6.68003,0.991941,0.570608,5.62956e+08,120x1761x2664,,,,,1.577,6.11703,0.613955,67.4,50577,4,,
+instanseg,3d-stitch,both,2,z,5,5,3.14573e+07,4.16285e+08,-0.41343,1.25602e-07,34.8894,8.72235,0.999613,1.02616,4.16285e+08,397x1024x1024,,,,,1.577,1.16357,0.613955,67.4,50577,4,,negative intercept: fit is poor at small sizes
+instanseg,3d-stitch,both,2,all,10,9,7.86432e+06,1.86245e+09,3.4467,1.02936e-07,28.5934,7.14836,0.997357,0.732944,1.86245e+09,397x1761x2664,,,,,1.577,5.0237,0.613955,67.4,50577,4,,
+instanseg,3d-stitch,nuclei,,xy,0,,,,,,,,,,,,,,,,,,,,,,instanseg nuclei (decision 15): 10,
+instanseg,3d-stitch,nuclei,,z,0,,,,,,,,,,,,,,,,,,,,,,instanseg nuclei (decision 15): 10,
+instanseg,3d-stitch,nuclei,,all,0,,,,,,,,,,,,,,,,,,,,,,instanseg nuclei (decision 15): 10,
